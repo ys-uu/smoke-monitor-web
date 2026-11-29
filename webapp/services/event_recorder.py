@@ -20,16 +20,19 @@ def snapshot_path(root: Path, relative: str) -> Path:
 
 
 class EventRecorder:
-    def __init__(self, source, cooldown, heartbeat, save_snapshot):
+    def __init__(self, source, cooldown, heartbeat, save_record):
         self.source = source
         self.cooldown = cooldown
         self.heartbeat = heartbeat
-        self.save_snapshot = save_snapshot
+        # 是否保存违规记录：关闭=纯观察模式，不写数据库也不存快照；开启=记录与快照一起落库
+        self.save_record = save_record
         self.recorded_in_alarm = False
         self.last_saved = float("-inf")
         self.retry_at = float("-inf")
 
     def observe(self, jpeg, info, model_name, video_time):
+        if not self.save_record:
+            return None  # 纯观察模式：只看视频检测效果，不产生任何记录
         if not info["is_alarm"]:
             self.recorded_in_alarm = False
             return None
@@ -43,7 +46,8 @@ class EventRecorder:
             return None
 
         timestamp = datetime.now()
-        relative = f"{timestamp:%Y-%m-%d}/{uuid4().hex}.jpg" if self.save_snapshot else ""
+        # 保存记录即带现场快照（记录与快照绑定，不再产生无快照记录）
+        relative = f"{timestamp:%Y-%m-%d}/{uuid4().hex}.jpg"
         path = None
         reason = "heartbeat" if self.recorded_in_alarm else "alarm_start"
         try:

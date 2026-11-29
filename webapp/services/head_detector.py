@@ -25,17 +25,19 @@ class HeadDetector:
     device: str
     model_name: str
     model: object
+    imgsz: int = HEAD_IMGSZ
 
     @classmethod
-    def build(cls, weights_path: str, confidence: float, device: str) -> "HeadDetector":
+    def build(cls, weights_path: str, confidence: float, device: str,
+              imgsz: int = HEAD_IMGSZ) -> "HeadDetector":
         weights = Path(weights_path).expanduser()
         if not weights.is_file():
             raise FileNotFoundError(f"未找到头部检测权重：{weights}")
         model = load_yolo(weights, face=False)   # 标准检测权重，无需旧人脸兼容
-        return cls(str(weights), confidence, device, weights.name, model)
+        return cls(str(weights), confidence, device, weights.name, model, imgsz)
 
     def predict(self, frame):
-        return self.model.predict(frame, imgsz=HEAD_IMGSZ, conf=self.confidence,
+        return self.model.predict(frame, imgsz=self.imgsz, conf=self.confidence,
                                  device=self.device, verbose=False)[0].boxes
 
     def detect(self, frame, tracker, expand_pad: int) -> list[FaceRegion]:

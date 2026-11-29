@@ -218,6 +218,14 @@ code {
 .event-detail-image { width: 100%; max-height: 43vh; object-fit: contain; background: #18212f; border-radius: 8px; }
 .event-detail-grid { margin: 12px 0; }
 .event-label { border-top: 1px solid var(--line); padding-top: 12px; }
+@media (min-width: 801px) {
+  /* 两列等高：左列监控画面弹性增高，使监控画面+运行状态与右侧控制栏齐平 */
+  .monitor-grid { align-items: stretch; }
+  .monitor-stage-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .monitor-stage-col .card, .controls-card { margin-bottom: 0; }
+  .video-card { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  .video-card .video-stage { flex: 1 1 auto; aspect-ratio: auto; min-height: 260px; }
+}
 @media (max-width: 800px) {
   .monitor-grid { grid-template-columns: 1fr; }
   .controls-card { grid-row: 1; }

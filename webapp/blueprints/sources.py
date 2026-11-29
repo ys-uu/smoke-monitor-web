@@ -20,6 +20,10 @@ def defaults():
         "stage2_models": list_stage2_models(config),
         "stage1_default": config["DEFAULT_STAGE1_CHOICE"],
         "stage2_default": config["DEFAULT_STAGE2_CHOICE"],
+        "transcode_choices": config["TRANSCODE_CHOICES"],
+        "transcode_default": config["DEFAULT_TRANSCODE_LONG_EDGE"],
+        "stage1_imgsz_choices": config["STAGE1_IMGSZ_CHOICES"],
+        "stage1_imgsz_default": config["DEFAULT_STAGE1_IMGSZ"],
         "expand_pad": config["DEFAULT_EXPAND_PAD"],
         "expand_pad_min": config["EXPAND_PAD_MIN"], "expand_pad_max": config["EXPAND_PAD_MAX"],
         "alarm_hold_frames": config["DEFAULT_ALARM_HOLD_FRAMES"],
@@ -52,4 +56,11 @@ def upload():
     file = request.files.get("file")
     if file is None or not file.filename:
         raise ApiError("请选择要上传的视频")
-    return api_ok(save_upload(file, current_app.config))
+    config = current_app.config
+    # 转码长边来自前端下拉，缺省取默认；必须命中可选白名单
+    long_edge = request.form.get("long_edge", type=int)
+    if long_edge is None:
+        long_edge = config["DEFAULT_TRANSCODE_LONG_EDGE"]
+    if long_edge not in config["TRANSCODE_CHOICES"]:
+        raise ApiError("转码长边不在可选列表中")
+    return api_ok(save_upload(file, long_edge, config))

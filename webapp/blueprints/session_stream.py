@@ -30,7 +30,7 @@ def _settings(body, config):
     settings.update(imgsz=size, vote_window=window, vote_threshold=threshold)
 
     for key, default in (("loop", False), ("heartbeat", config["EVENT_HEARTBEAT_ENABLED"]),
-                         ("save_snapshot", True), ("use_vote", config["DEFAULT_USE_VOTE"])):
+                         ("save_record", True), ("use_vote", config["DEFAULT_USE_VOTE"])):
         value = body.get(key, default)
         if type(value) is not bool:
             raise ApiError(f"{key} 必须为布尔值")
@@ -53,6 +53,12 @@ def _settings(body, config):
     if type(expand_pad) is not int or not config["EXPAND_PAD_MIN"] <= expand_pad <= config["EXPAND_PAD_MAX"]:
         raise ApiError(f"外扩像素必须是 {config['EXPAND_PAD_MIN']} 到 {config['EXPAND_PAD_MAX']} 之间的整数")
     settings["expand_pad"] = expand_pad
+
+    # 第一阶段推理尺寸（人脸/头部），必须命中下拉白名单
+    stage1_imgsz = body.get("stage1_imgsz", config["DEFAULT_STAGE1_IMGSZ"])
+    if stage1_imgsz not in config["STAGE1_IMGSZ_CHOICES"]:
+        raise ApiError("一阶段推理尺寸不在可选列表中")
+    settings["stage1_imgsz"] = stage1_imgsz
 
     # 报警红框保持帧数
     hold_frames = body.get("alarm_hold_frames", config["DEFAULT_ALARM_HOLD_FRAMES"])
