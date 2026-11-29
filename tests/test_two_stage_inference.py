@@ -43,6 +43,17 @@ class TwoStageInferenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             InferParams(expand_pad=201, **ok_kwargs).validate()
 
+    def test_infer_params_validates_stage1_imgsz(self):
+        ok_kwargs = dict(weights_path="cig.pt", detector_kind="head", head_weights_path="h.pt")
+        InferParams(stage1_imgsz=320, **ok_kwargs).validate()   # 合法 32 倍数应通过
+        InferParams(stage1_imgsz=1280, **ok_kwargs).validate()
+        with self.assertRaises(ValueError):
+            InferParams(stage1_imgsz=100, **ok_kwargs).validate()   # 非 32 倍数
+        with self.assertRaises(ValueError):
+            InferParams(stage1_imgsz=16, **ok_kwargs).validate()    # 低于下界
+        with self.assertRaises(ValueError):
+            InferParams(stage1_imgsz=2048, **ok_kwargs).validate()  # 高于上界
+
     def test_no_face_skips_cigarette_model_and_clears_votes(self):
         engine = self.make_engine([])
         state = new_vote_state(engine.params)

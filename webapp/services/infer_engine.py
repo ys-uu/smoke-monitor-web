@@ -54,6 +54,8 @@ class InferParams:
     head_conf: float = 0.35
     # 第一阶段 ROI 固定像素外扩（不随框大小变化），前端可调
     expand_pad: int = 15
+    # 第一阶段推理尺寸（人脸/头部），前端下拉可调，默认 640
+    stage1_imgsz: int = 640
     # 报警红框保持帧数：报警后短暂漏检仍保持红框，避免逐帧闪烁；0=关闭
     alarm_hold_frames: int = 12
 
@@ -84,6 +86,8 @@ class InferParams:
                 raise ValueError("head_conf 应在 [0.01, 1.0] 范围")
         if not (0 <= self.expand_pad <= 200):
             raise ValueError("expand_pad 应在 [0, 200] 范围")
+        if self.stage1_imgsz < 32 or self.stage1_imgsz > 1920 or self.stage1_imgsz % 32:
+            raise ValueError("一阶段推理尺寸必须是 32 到 1920 之间的 32 的倍数")
         if not (0 <= self.alarm_hold_frames <= 120):
             raise ValueError("alarm_hold_frames 应在 [0, 120] 范围")
 
@@ -98,7 +102,8 @@ class InferParams:
             "head_weights_path": self.head_weights_path,
             "head_model_name": Path(self.head_weights_path).name if self.head_weights_path else "",
             "head_conf": self.head_conf,
-            "expand_pad": self.expand_pad,
+            "expand_pad": self.expand_p,
+            "stage1_imgsz": self.stage1_imgsz,
             "alarm_hold_frames": self.alarm_hold_frames,
             "device": self.device,
             "imgsz": self.imgsz,
@@ -237,9 +242,11 @@ class InferEngine:
         self.model_name = weight.name
         # 第一阶段：head 模式用整个头部检测器（含侧脸/背面），否则用原人脸检测器
         if params.detector_kind == "head":
-            self.face_detector = HeadDetector.build(params.head_weights_path, params.head_conf, self.device)
+            self.face_detector = HeadDetector.build(
+                params.head_weights_path, params.head_conf, self.device, params.stage1_imgsz)
         else:
-            self.face_detector = FaceDetector(params.face_weights_path, params.face_conf, self.device)
+            self.face_detector = FaceDetector(
+                params.face_weights_path, params.face_conf, self.device, params.stage1_imgsz)
         self.face_model_name = self.face_detector.model_name
         self.model = load_yolo(weight)
         # 预热一次，避免首帧明显卡顿；M3 加载失败可返回明确错误给前端

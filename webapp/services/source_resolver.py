@@ -104,7 +104,7 @@ def resolve_source(kind, source, config) -> VideoSource:
     return VideoSource(kind, f"local:{key}", path.name[:255], str(path))
 
 
-def save_upload(file, config):
+def save_upload(file, long_edge, config):
     name = Path(file.filename.replace("\\", "/")).name
     extension = Path(name).suffix.lower()
     if extension not in config["ALLOWED_VIDEO_EXTS"]:
@@ -120,6 +120,10 @@ def save_upload(file, config):
         if not size:
             raise ApiError("上传的视频为空")
         probe_video(str(path))
+        # 按需转码：源长边 > 目标长边才压缩，转码后重新统计体积
+        from .video_transcoder import transcode_if_needed
+        transcoded = transcode_if_needed(path, long_edge, config)
+        size = path.stat().st_size
         metadata.write_text(json.dumps({"name": name, "extension": extension}, ensure_ascii=False), encoding="utf-8")
     except Exception:
         metadata.unlink(missing_ok=True)
@@ -127,7 +131,7 @@ def save_upload(file, config):
         folder.rmdir()
         raise
     return {"upload_id": upload_id, "stored_relpath": path.relative_to(config["UPLOAD_DIR"]).as_posix(),
-            "original_name": name, "size_bytes": size, "ext": extension}
+            "original_name": name, "size_bytes": size, "ext": extension, "transcoded": transcoded}
 
 
 def fps_or_default(fps):

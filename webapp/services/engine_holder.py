@@ -14,7 +14,8 @@ _KEY: tuple | None = None
 
 def _key(params: InferParams) -> tuple:
     return (params.detector_kind, params.weights_path, params.face_weights_path, params.face_conf,
-            params.head_weights_path, params.head_conf, params.expand_pad, params.alarm_hold_frames,
+            params.head_weights_path, params.head_conf, params.expand_pad, params.stage1_imgsz,
+            params.alarm_hold_frames,
             params.device, params.imgsz, params.conf, params.iou)
 
 
@@ -56,6 +57,7 @@ def selftest(app) -> dict:
         head_weights_path=app.config["DEFAULT_HEAD_WEIGHTS"],
         head_conf=app.config["DEFAULT_HEAD_CONF"],
         expand_pad=app.config["DEFAULT_EXPAND_PAD"],
+        stage1_imgsz=app.config["DEFAULT_STAGE1_IMGSZ"],
         alarm_hold_frames=app.config["DEFAULT_ALARM_HOLD_FRAMES"],
         device=app.config.get("INFER_DEVICE", "auto"),
         imgsz=app.config["DEFAULT_IMGSZ"],

@@ -28,7 +28,7 @@ def new_face_tracker():
 
 
 class FaceDetector:
-    def __init__(self, weights_path: str, confidence: float, device: str):
+    def __init__(self, weights_path: str, confidence: float, device: str, imgsz: int = FACE_IMGSZ):
         weights = Path(weights_path).expanduser()
         if not weights.is_file():
             raise FileNotFoundError(f"未找到 YOLO 人脸检测权重：{weights}")
@@ -37,10 +37,11 @@ class FaceDetector:
         self.model_name = weights.name
         self.confidence = confidence
         self.device = device
+        self.imgsz = imgsz
         self.model = load_yolo(weights, face=True)
 
     def predict(self, frame):
-        return self.model.predict(frame, imgsz=FACE_IMGSZ, conf=self.confidence,
+        return self.model.predict(frame, imgsz=self.imgsz, conf=self.confidence,
                                   device=self.device, verbose=False)[0].boxes
 
     def detect(self, frame, tracker, expand_pad: int) -> list[FaceRegion]:

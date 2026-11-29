@@ -15,9 +15,10 @@ const sourceFeedback = byId("source-feedback");
 const actionFeedback = byId("monitor-feedback");
 const stage1Model = byId("stage1-model");
 const stage2Model = byId("stage2-model");
+const transcodeLongEdge = byId("transcode-long-edge");
 const sessions = { idle: "待启动", starting: "正在加载模型", running: "监控中", stopping: "正在停止", ended: "播放完毕", error: "运行异常" };
-const numericSettings = ["conf", "iou", "imgsz", "cooldown", "vote_window", "vote_threshold", "expand_pad", "alarm_hold_frames"];
-const toggleSettings = ["heartbeat", "save_snapshot", "loop", "use_vote"];
+const numericSettings = ["conf", "iou", "imgsz", "cooldown", "vote_window", "vote_threshold", "expand_pad", "stage1_imgsz", "alarm_hold_frames"];
+const toggleSettings = ["heartbeat", "save_record", "loop", "use_vote"];
 const kindSettings = ["stage1_model", "stage2_model"];   // 字符串型选择，不做 Number 转换
 let defaults;
 let uploadId;
@@ -78,6 +79,20 @@ function fillModelSelects() {
   // 二阶段：直接平铺香烟模型
   stage2Model.replaceChildren(...defaults.stage2_models.map((item) => new Option(item.file, item.value)));
   if (!defaults.stage2_models.length) stage2Model.add(new Option("没有可用模型", ""));
+}
+
+function fillTranscodeSelects() {
+  // 转码长边：上传时的压缩目标，选项来自后端白名单
+  transcodeLongEdge.replaceChildren(
+    ...defaults.transcode_choices.map((value) => new Option(String(value), String(value))),
+  );
+  transcodeLongEdge.value = String(defaults.transcode_default);
+  // 一阶段推理尺寸：会话参数，选项来自后端白名单
+  const stage1Imgsz = form.elements.stage1_imgsz;
+  stage1Imgsz.replaceChildren(
+    ...defaults.stage1_imgsz_choices.map((value) => new Option(String(value), String(value))),
+  );
+  stage1Imgsz.value = String(defaults.stage1_imgsz_default);
 }
 
 function displayFrame() {
@@ -200,6 +215,7 @@ function uploadVideo(file) {
     const xhr = new XMLHttpRequest();
     const data = new FormData();
     data.append("file", file);
+    data.append("long_edge", transcodeLongEdge.value);
     xhr.open("POST", "/api/sources/upload");
     xhr.responseType = "json";
     xhr.upload.onprogress = (event) => {
@@ -275,9 +291,11 @@ async function loadDefaults() {
     form.elements.camera.value = defaults.camera_default;
     uploadInput.accept = defaults.exts.join(",");
     fillModelSelects();
+    fillTranscodeSelects();
     setFormSettings({
-      ...defaults, save_snapshot: true, loop: false,
+      ...defaults, save_record: true, loop: false,
       stage1_model: defaults.stage1_default, stage2_model: defaults.stage2_default,
+      stage1_imgsz: defaults.stage1_imgsz_default,
     });
     updateSource();
   } catch (error) {

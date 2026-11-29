@@ -120,7 +120,8 @@ class SessionManager:
                 head_weights_path=stage1_weights if detector_kind == "head" else config["DEFAULT_HEAD_WEIGHTS"],
                 head_conf=config["DEFAULT_HEAD_CONF"],
                 **{key: settings[key] for key in ("conf", "iou", "imgsz", "use_vote", "vote_window",
-                                                   "vote_threshold", "expand_pad", "alarm_hold_frames")},
+                                                   "vote_threshold", "expand_pad", "stage1_imgsz",
+                                                   "alarm_hold_frames")},
             )
             capture = cv2.VideoCapture(source.capture_input)
             if not capture.isOpened():
@@ -131,7 +132,7 @@ class SessionManager:
             engine = get_engine(params)
             fps = fps_or_default(capture.get(cv2.CAP_PROP_FPS))
             file_source = source.kind != "camera"
-            recorder = EventRecorder(source, settings["cooldown"], settings["heartbeat"], settings["save_snapshot"])
+            recorder = EventRecorder(source, settings["cooldown"], settings["heartbeat"], settings["save_record"])
             with self.app.app_context():
                 self._read_frames(session, capture, engine, params, recorder, fps, file_source)
         except Exception as exc:

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 PROJ_ROOT = Path(__file__).resolve().parent.parent  # <Web 工程根>/smoke-monitor-web/
@@ -30,6 +31,16 @@ CIG_WEIGHTS = STAGE2_DIR / "smoke_cig_clean_n960_e100_best.pt"
 # 前端下拉的默认选中值（相对各自目录的 value）
 DEFAULT_STAGE1_CHOICE = "face/yolov8n-face.pt"
 DEFAULT_STAGE2_CHOICE = "smoke_cig_clean_n960_e100_best.pt"
+
+
+def _default_ffmpeg() -> str:
+    """推断 ffmpeg 可执行路径：环境变量优先，否则按当前 Python 解释器定位同环境 conda 的 ffmpeg。"""
+    env_path = os.getenv("SMOKE_FFMPEG_PATH")
+    if env_path:
+        return env_path
+    # Windows conda 布局：<env>/python.exe 同级的 Library/bin/ffmpeg.exe；找不到则退回 PATH 中的 ffmpeg
+    guess = Path(sys.executable).parent / "Library" / "bin" / "ffmpeg.exe"
+    return str(guess) if guess.exists() else "ffmpeg"
 
 
 def _parse_local_roots(raw: str, proj_root: Path):
@@ -98,6 +109,14 @@ class Config:
     STAGE2_DIR = STAGE2_DIR
     DEFAULT_STAGE1_CHOICE = DEFAULT_STAGE1_CHOICE
     DEFAULT_STAGE2_CHOICE = DEFAULT_STAGE2_CHOICE
+    # ffmpeg 可执行路径（上传时按需转码），环境变量可覆盖
+    FFMPEG_PATH = _default_ffmpeg()
+    # 上传转码长边下拉：仅当源长边 > 所选值时才缩小，小视频原样保留；默认 1280
+    TRANSCODE_CHOICES = (640, 800, 960, 1280, 1600, 1920)
+    DEFAULT_TRANSCODE_LONG_EDGE = int(os.getenv("SMOKE_TRANSCODE_LONG_EDGE", "1280"))
+    # 一阶段推理尺寸下拉（人脸/头部），默认 640
+    STAGE1_IMGSZ_CHOICES = (320, 480, 640, 960, 1280)
+    DEFAULT_STAGE1_IMGSZ = int(os.getenv("SMOKE_STAGE1_IMGSZ", "640"))
     # 权重随 Web 工程内置在 models/（自包含）；可用 SMOKE_DEFAULT_WEIGHTS 指向训练基地新权重，免复制切换。
     # 注意（用户最终决定）：所有推理参数在“开始会话前”设定，会话运行中面板锁定、不做热更；
     # 要改参数先停止会话，修改后重新开始。
