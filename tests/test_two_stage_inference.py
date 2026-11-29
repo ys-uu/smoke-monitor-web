@@ -88,47 +88,56 @@ class TwoStageInferenceTests(unittest.TestCase):
         self.assertTrue(np.all(crops[0][0, 0] == 180))
         self.assertFalse(frame.any())
         self.assertEqual(info["vote_sum"], 1)
-        self.assertFalse(info["is_alarm"])
+        self.assertTrue(info["is_alarm"])  # 有烟即报：第一帧就报警，不再等投票攒够
+        self.assertEqual(info["alarm_persons"], 2)
         _, second_frame = engine.process_frame(frame, state, draw=False)
         self.assertTrue(second_frame["is_alarm"])
         self.assertEqual(second_frame["alarm_persons"], 2)
 
-    def test_votes_do_not_accumulate_across_people_or_unassigned_detections(self):
+    def test_vote_counts_keep_per_person_and_alarm_uses_current_frame(self):
+        # 投票只累计画面票数；报警看当前帧原始 has_cig，有烟即报（哪怕投票未过阈值）
         state = new_vote_state(InferParams(use_vote=True, vote_window=4, vote_threshold=2))
-        self.assertEqual(state.update([(7, True), (9, False)]), [(1, False), (0, False)])
-        self.assertEqual(state.update([(7, False), (9, True)]), [(1, False), (1, False)])
-        self.assertEqual(state.update([(9, True), (None, True), (None, True)]), [(2, True), (1, False), (1, False)])
-        self.assertEqual(set(state.histories), {9})
+        # 第1帧：ID7 当前有烟→立即报警，但票数1<2→投票未确认
+        self.assertEqual(state.update([(7, True), (9, False)]),
+                         [(1, True, False), (0, False, False)])
+        # 第2帧：ID7 当帧无烟但在 hold 保持期内仍报警；ID9 当帧有烟立即报警
+        self.assertEqual(state.update([(7, False), (9, True)]),
+                         [(1, True, False), (1, True, False)])
+        # 第3帧：ID9 累计2票确认；无跟踪 ID 不进历史、当帧有烟即报
+        self.assertEqual(state.update([(9, True), (None, True), (None, True)]),
+                         [(2, True, True), (1, True, True), (1, True, True)])
+        self.assertEqual(set(state.histories), {9})  # ID7 已离开，历史被清理
 
     def test_vote_disabled_matches_current_frame_only(self):
-        # 显式关闭红框保持，回到"仅看当前帧"的原始口径
+        # 关闭投票且 hold=0：当前帧有烟即报，下一帧无烟立即退出
         state = new_vote_state(InferParams(alarm_hold_frames=0))
-        self.assertEqual(state.update([(7, True), (9, False)]), [(1, True), (0, False)])
+        self.assertEqual(state.update([(7, True), (9, False)]),
+                         [(1, True, True), (0, False, False)])
         state.frame_index += 1
-        self.assertEqual(state.update([(7, False)]), [(0, False)])
+        self.assertEqual(state.update([(7, False)]), [(0, False, False)])
 
     def test_alarm_hold_keeps_red_box_during_short_miss(self):
         # hold=3：第1帧报警，随后漏检在保持期内仍判报警，超过保持帧数才退出
         state = new_vote_state(InferParams(alarm_hold_frames=3))
-        self.assertEqual(state.update([(7, True)]), [(1, True)])
-        for expected in ((0, True), (0, True), (0, True)):
+        self.assertEqual(state.update([(7, True)]), [(1, True, True)])
+        for expected in ((0, True, False), (0, True, False), (0, True, False)):
             state.frame_index += 1
             self.assertEqual(state.update([(7, False)]), [expected])
         state.frame_index += 1
-        self.assertEqual(state.update([(7, False)]), [(0, False)])  # 第5帧差 4>3，退出
+        self.assertEqual(state.update([(7, False)]), [(0, False, False)])  # 第5帧差 4>3，退出
 
     def test_alarm_hold_zero_disables_holding(self):
         state = new_vote_state(InferParams(alarm_hold_frames=0))
-        self.assertEqual(state.update([(7, True)]), [(1, True)])
+        self.assertEqual(state.update([(7, True)]), [(1, True, True)])
         state.frame_index += 1
-        self.assertEqual(state.update([(7, False)]), [(0, False)])  # 立即退出，不保持
+        self.assertEqual(state.update([(7, False)]), [(0, False, False)])  # 立即退出，不保持
 
     def test_alarm_hold_ignores_unassigned_detection(self):
-        # 无跟踪 ID 无法跨帧保持，下一帧立即恢复
+        # 无跟踪 ID 不跨帧保持，当帧有烟即报、下一帧立即退出
         state = new_vote_state(InferParams(alarm_hold_frames=5))
-        self.assertEqual(state.update([(None, True)]), [(1, True)])
+        self.assertEqual(state.update([(None, True)]), [(1, True, True)])
         state.frame_index += 1
-        self.assertEqual(state.update([(None, False)]), [(0, False)])
+        self.assertEqual(state.update([(None, False)]), [(0, False, False)])
 
     @staticmethod
     def make_engine(faces):
