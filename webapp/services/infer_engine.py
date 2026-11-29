@@ -128,32 +128,36 @@ class VoteState:
     histories: dict[int, deque] = field(default_factory=dict)
     alarm_hold: dict[int, int] = field(default_factory=dict)   # track_id -> 最近一次报警帧号
 
-    def update(self, observations: list[tuple[int | None, bool]]) -> list[tuple[int, bool]]:
-        # 第一步：按是否启用投票，算出每个区域当前帧的 (票数, 投票判定)，并收集在场 ID
+    def update(self, observations: list[tuple[int | None, bool]]) -> list[tuple[int, bool, bool]]:
+        """对每个区域分别计算「投票计数/投票确认」与「报警」，二者解耦。
+
+        - 投票（仅画面用途）：启用时按 track_id 在窗口内累计，count 为窗口票数、voted 为是否过阈值；
+        - 报警（不看投票）：当前帧原始 has_cig 经 hold 滞回得到 in_alarm，有烟即报、首次不延迟。
+        返回 (count, in_alarm, voted)。
+        """
         active = set()
-        voted: list[tuple[int | None, int, bool]] = []
+        results: list[tuple[int, bool, bool]] = []
         for track_id, has_cig in observations:
             if track_id is not None:
                 active.add(track_id)
-            if self.use_vote:
-                count = int(has_cig)
-                if track_id is not None:
-                    if track_id not in self.histories:
-                        self.histories[track_id] = deque(maxlen=self.window)
-                    history = self.histories[track_id]
-                    history.append(count)
-                    count = sum(history)
-                voted.append((track_id, count, count >= self.threshold))
+            if self.use_vote and track_id is not None:
+                if track_id not in self.histories:
+                    self.histories[track_id] = deque(maxlen=self.window)
+                history = self.histories[track_id]
+                history.append(int(has_cig))
+                count = sum(history)
+                voted = count >= self.threshold
             else:
-                voted.append((track_id, int(has_cig), bool(has_cig)))
+                # 未启用投票或无跟踪 ID：投票确认直接跟随当前帧，保持兼容
+                count = int(has_cig)
+                voted = bool(has_cig)
+            # 报警只看当前帧原始检测，再叠加红框保持；投票结果不参与
+            in_alarm = self._apply_hold(track_id, has_cig)
+            results.append((count, in_alarm, voted))
+        # 已离开画面的跟踪 ID 清理各自的历史与保持状态
         if self.use_vote:
             for track_id in self.histories.keys() - active:
                 del self.histories[track_id]
-
-        # 第二步：报警滞回（hold）——当前帧报警则刷新保持帧，短暂漏检且在保持期内仍判报警
-        results = [(count, self._apply_hold(track_id, is_alarm))
-                   for track_id, count, is_alarm in voted]
-        # 已离开画面的跟踪 ID 不再需要保持
         for track_id in self.alarm_hold.keys() - active:
             del self.alarm_hold[track_id]
         return results
@@ -196,15 +200,21 @@ def _draw_hud(frame, frame_index: int, n_faces: int, n_cig: int, fps_ema: float,
 
 
 def _draw_detections(frame, faces, boxes, votes, state):
+    # 投票确认（voted）的区域才画香烟框；未确认的偶发框不显示——投票只管画面，不影响报警与落库
+    confirmed_regions = [face.crop for face, (_, _, voted) in zip(faces, votes, strict=True) if voted]
     for box in boxes:
         x1, y1, x2, y2 = box["xyxy"]
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        if not any(left <= cx <= right and top <= cy <= bottom
+                   for left, top, right, bottom in confirmed_regions):
+            continue
         cv2.rectangle(frame, (x1, y1), (x2, y2), COLOR_BOX, 2)
         draw_text(frame, f"{CIG_LABEL} {box['conf']:.2f}", (x1, max(15, y1 - 6)), color=COLOR_BOX, scale=0.5)
-    for face, (count, is_alarm) in zip(faces, votes, strict=True):
+    for face, (count, in_alarm, _) in zip(faces, votes, strict=True):
         x1, y1, x2, y2 = face.box
-        color = COLOR_FACE_ALARM if is_alarm else COLOR_FACE_NORMAL
+        color = COLOR_FACE_ALARM if in_alarm else COLOR_FACE_NORMAL
         track_id = face.track_id if face.track_id is not None else -1
-        tag = f"ID{track_id} {'SMOKE' if is_alarm else 'normal'}"
+        tag = f"ID{track_id} {'SMOKE' if in_alarm else 'normal'}"
         if state.use_vote:
             tag += f" {count}/{state.window}"
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
@@ -318,7 +328,8 @@ class InferEngine:
         infer_seconds = time.perf_counter() - t0
         max_conf = max((b["conf"] for b in boxes), default=0.0)
         votes = state.update([(face.track_id, _cigarette_in_region(face.crop, boxes)) for face in faces])
-        alarm_persons = sum(is_alarm for _, is_alarm in votes)
+        # 报警按当前帧原始检测（经 hold），不看投票确认
+        alarm_persons = sum(in_alarm for _, in_alarm, _ in votes)
 
         out = marked if draw else frame
         frame_index = state.frame_index
@@ -347,7 +358,7 @@ class InferEngine:
             "infer_ms": round(infer_seconds * 1000.0, 2),
             "fps_ema": round(fps_ema, 2),
             "device": self.device_desc,
-            "vote_sum": max((count for count, _ in votes), default=0),
+            "vote_sum": max((count for count, _, _ in votes), default=0),
             "vote_window": state.window if state.use_vote else 1,
             "is_alarm": alarm_persons > 0,
             "boxes": [{**box, "conf": round(box["conf"], 4)} for box in boxes],
