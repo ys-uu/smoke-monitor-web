@@ -11,10 +11,11 @@
 
 ## 快速开始（一键启动）
 
-前置条件只有一条：设备上有 Python 3.9–3.12（推荐 3.10；不支持 3.13）。其余 Python 包、torch、ffmpeg、数据库都会由启动器自动处理。
+换机时请复制或解压完整项目（含 `models`），不要搬运旧的 `.venv`、`deploy/mysql/.env` 或桌面快捷方式。首次安装需要联网，建议预留 6 GB 磁盘空间。
 
-- Windows：双击工程根目录的 `start.bat`（或在终端执行 `start.bat --check` 先体检）。
-- Linux / macOS：
+- Windows x64：双击项目内的 `start.bat`。启动器会查找 64 位 Python 3.9–3.12。找不到时，可按 Y 通过 WinGet 安装 Python 3.11；没有 WinGet 时请先[安装 Python](https://www.python.org/downloads/windows/)。自定义安装路径可用环境变量 `SMOKE_PYTHON` 指向 python.exe。可右键本机项目中的 `start.bat` 创建桌面快捷方式。运行期间请保留控制台窗口。
+- `start.bat --check` 只体检。没有 MySQL 或 Docker 也可启动，直接用 `start.bat --db sqlite` 可跳过数据库探测。
+- Linux / macOS（预装 64 位 Python 3.9–3.12）：
 
   ```sh
   chmod +x start.sh
@@ -41,7 +42,7 @@
 python utils\bootstrap.py --no-venv --python C:\Users\YS\miniconda3\envs\dl-gpu\python.exe
 ```
 
-手动安装（不用启动器时）：先装 CUDA 12.1 或 CPU 版 torch，再 `pip install -r requirements-web.txt`；ffmpeg 可用系统安装，或依赖 `imageio-ffmpeg` 自带二进制。详见 [依赖与环境清单](docs/依赖与环境清单.md)。
+手动安装（不用启动器时）：先装 CUDA 12.4 或 CPU 版 torch，再 `pip install -r requirements-web.txt`。上传转码优先使用 `SMOKE_FFMPEG_PATH` 指定的 FFmpeg，其次查找 Conda 环境和系统 PATH，最后使用依赖包 `imageio-ffmpeg` 随附的程序。详见 [依赖与环境清单](docs/依赖与环境清单.md)。
 
 启动后在“实时监控”选择上传视频或摄像头，点击“开始监控”。首次开始会加载并预热模型，也可以在“关于与部署”提前执行自检。
 

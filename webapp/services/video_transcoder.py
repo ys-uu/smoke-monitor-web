@@ -38,16 +38,14 @@ def transcode_if_needed(path: Path, long_edge: int, config) -> bool:
     ]
     try:
         result = subprocess.run(command, capture_output=True, timeout=600)
-    except subprocess.TimeoutExpired as exc:
-        tmp.unlink(missing_ok=True)
-        raise ApiError("视频转码超时，请换用更短的视频") from exc
-    if result.returncode != 0:
-        tmp.unlink(missing_ok=True)
-        detail = result.stderr.decode("utf-8", "ignore")[-300:]
-        raise ApiError(f"视频转码失败，已保留原文件：{detail}")
-    try:
-        path.unlink()
+        if result.returncode != 0:
+            detail = result.stderr.decode("utf-8", "ignore")[-300:]
+            raise ApiError(f"视频转码失败：{detail}")
         tmp.replace(path)
-    except OSError as exc:  # 替换失败不应丢数据
-        raise ApiError("转码成功但替换原文件失败") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ApiError("视频转码超时，请换用更短的视频") from exc
+    except OSError as exc:
+        raise ApiError("无法执行视频转码，请检查 FFmpeg 路径和上传目录权限，或使用本机路径直读", 503) from exc
+    finally:
+        tmp.unlink(missing_ok=True)
     return True

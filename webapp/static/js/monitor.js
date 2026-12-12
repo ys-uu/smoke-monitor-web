@@ -48,7 +48,7 @@ function updateSource() {
   byId("loop-option").hidden = kind === "camera";
   form.elements.loop.disabled = kind === "camera";
   feedback(sourceFeedback, kind === "upload" && uploadId ? "视频已上传，可开始监控。" : "", "success");
-  updateButtons();
+  renderSession(status);
 }
 
 function updateVoteLimit() {
@@ -93,19 +93,19 @@ function fillTranscodeSelects() {
   stage1Imgsz.value = String(defaults.stage1_imgsz_default);
 }
 
-function displayFrame() {
-  const show = visible && status.has_frame && status.state !== "idle";
+function displayFrame(data) {
+  const show = visible && data.has_frame && data.state !== "idle";
   if (!show) {
     stream.hidden = true;
     stream.removeAttribute("src");
     shownSession = undefined;
-  } else if (shownSession !== status.session_id) {
-    shownSession = status.session_id;
-    stream.src = `/api/stream.mjpeg?session_id=${status.session_id}`;
+  } else if (shownSession !== data.session_id) {
+    shownSession = data.session_id;
+    stream.src = `/api/stream.mjpeg?session_id=${data.session_id}`;
     stream.hidden = false;
   }
   placeholder.hidden = !stream.hidden;
-  setText("video-placeholder-text", status.state === "idle" ? "等待开始监控" : sessions[status.state]);
+  setText("video-placeholder-text", data.state === "idle" ? "等待开始监控" : sessions[data.state]);
 }
 
 function setFormSettings(settings) {
@@ -124,6 +124,9 @@ function setFormSettings(settings) {
 
 function renderSession(data) {
   status = data;
+  if (data.state === "error" && data.source_type !== sourceType.value) {
+    data = { state: "idle", running: false, alarm_count: 0 };
+  }
   const badge = byId("monitor-state");
   badge.dataset.state = data.state;
   badge.textContent = sessions[data.state];
@@ -149,7 +152,7 @@ function renderSession(data) {
     setFormSettings(draftSettings);
     lockedSession = undefined;
   }
-  displayFrame();
+  displayFrame(data);
   updateButtons();
 }
 
@@ -264,7 +267,7 @@ stream.addEventListener("error", () => {
 });
 document.addEventListener("smoke-tab", (event) => {
   visible = event.detail === "monitor";
-  displayFrame();
+  renderSession(status);
   if (visible) void refreshStatus();
 });
 

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -33,21 +34,23 @@ DEFAULT_STAGE2_CHOICE = "smoke_cig_s640_e100_best.pt"
 
 
 def _default_ffmpeg() -> str:
-    """推断 ffmpeg 可执行路径：环境变量优先，其次同环境 conda，再用 pip 自带二进制，最后 PATH。"""
+    """依次查找环境变量指定路径、同环境 conda、系统 PATH 和 pip 自带的 ffmpeg。"""
     env_path = os.getenv("SMOKE_FFMPEG_PATH")
     if env_path:
         return env_path
     # Windows conda 布局：<env>/python.exe 同级的 Library/bin/ffmpeg.exe
     guess = Path(sys.executable).parent / "Library" / "bin" / "ffmpeg.exe"
-    if guess.exists():
+    if guess.is_file():
         return str(guess)
+    system_path = shutil.which("ffmpeg")
+    if system_path:
+        return system_path
     # 没装系统 ffmpeg 时，用 imageio-ffmpeg 随包携带的可执行文件，保证上传转码可用
     try:
-        import imageio_ffmpeg
-
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception:  # noqa: BLE001 - 缺失时退回 PATH，由调用处给出明确报错
-        return "ffmpeg"
+        from imageio_ffmpeg import get_ffmpeg_exe
+        return get_ffmpeg_exe()
+    except (ImportError, RuntimeError, OSError):
+        return "ffmpeg"  # 允许未安装转码工具时使用其他视频源
 
 
 class Config:

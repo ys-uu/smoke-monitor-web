@@ -55,6 +55,15 @@ class TranscodeTests(unittest.TestCase):
         self.assertEqual(self.video.read_bytes(), b"transcoded")  # 原文件已被替换
         run_mock.assert_called_once()
 
+    def test_missing_ffmpeg_returns_actionable_error(self):
+        with self._patch_probe(1920, 1080), mock.patch(
+            "webapp.services.video_transcoder.subprocess.run", side_effect=FileNotFoundError
+        ):
+            with self.assertRaisesRegex(ApiError, "FFmpeg") as error:
+                transcode_if_needed(self.video, 1280, self.config)
+        self.assertEqual(error.exception.status, 503)
+        self.assertEqual(self.video.read_bytes(), b"original")
+
     def test_failure_keeps_original_and_cleans_tmp(self):
         with self._patch_probe(2156, 3840), mock.patch(
             "webapp.services.video_transcoder.subprocess.run",
