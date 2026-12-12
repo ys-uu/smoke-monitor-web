@@ -82,7 +82,6 @@ def save_upload(file, long_edge, config):
         size = path.stat().st_size
         if not size:
             raise ApiError("上传的视频为空")
-        probe_video(str(path))
         # 按需转码：源长边 > 目标长边才压缩，转码后重新统计体积
         from .video_transcoder import transcode_if_needed
         transcoded = transcode_if_needed(path, long_edge, config)

@@ -3,7 +3,7 @@
 # 推荐：双击 start.bat（或 sh start.sh），由 utils/bootstrap.py 自动复用已装好依赖的环境，
 #       没有就建 .venv；它会先按有无 NVIDIA GPU 安装 CUDA/CPU 版 torch，再安装本文件。
 # 手动安装（先装对应 CUDA/CPU 的 torch，再装其余依赖）：
-#   python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu121
+#   python -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
 #   python -m pip install -r requirements-web.txt -i https://mirrors.aliyun.com/pypi/simple/
 # =====================================================================
 
@@ -26,8 +26,8 @@ lapx==0.10.0
 # numpy 2.x 只支持 Python 3.10+；3.9 用 1.26.4（opencv/ultralytics 均兼容）
 numpy==2.2.6; python_version >= "3.10"
 numpy==1.26.4; python_version < "3.10"
-torch==2.5.1
-torchvision==0.20.1
+torch==2.6.0
+torchvision==0.21.0
 
 # ----- 外部可执行文件 -----
 # 自带 ffmpeg 二进制：设备没装系统 ffmpeg 也能做上传转码

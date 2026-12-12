@@ -15,7 +15,7 @@
     python utils/bootstrap.py --port 8012 --no-browser
     python utils/bootstrap.py --no-venv --python C:\\path\\python.exe
 
-说明：Python 本身需要设备上已有；其余 Python 包、ffmpeg、数据库都自动处理。
+说明：Windows 的 start.bat 可通过 WinGet 安装 Python，其余平台请预装 Python。
 """
 from __future__ import annotations
 
@@ -45,12 +45,12 @@ REQUIREMENTS = ROOT / "requirements-web.txt"
 INSTANCE_DIR = ROOT / "instance"
 IS_WIN = os.name == "nt"
 MIN_PY, MAX_PY = (3, 9), (3, 13)
-TORCH_PKGS = ("torch==2.5.1", "torchvision==0.20.1")
-TORCH_CUDA_INDEX = "https://download.pytorch.org/whl/cu121"
+TORCH_PKGS = ("torch==2.6.0", "torchvision==0.21.0")
+TORCH_CUDA_INDEX = "https://download.pytorch.org/whl/cu124"
 TORCH_CPU_INDEX = "https://download.pytorch.org/whl/cpu"
 PIP_MIRROR = "https://mirrors.aliyun.com/pypi/simple/"
 IMPORT_MODULES = ("flask", "flask_sqlalchemy", "sqlalchemy", "pymysql", "cv2",
-                  "torch", "ultralytics", "lap", "dotenv", "imageio_ffmpeg")
+                  "torch", "torchvision", "numpy", "ultralytics", "lap", "dotenv", "imageio_ffmpeg")
 # imageio-ffmpeg 只在系统没有 ffmpeg 时兜底转码；缺失不阻止启动
 OPTIONAL_MODULES = {"imageio_ffmpeg"}
 
@@ -96,8 +96,10 @@ def run_text(command, timeout=None, cwd=ROOT):
 
 def py_version(exe) -> tuple[int, int, int] | None:
     try:
-        code, out, _ = run_text([str(exe), "-c", "import sys;print('%d.%d.%d'%sys.version_info[:3])"],
-                                timeout=20)
+        probe = ("import sys\n"
+                 "if sys.maxsize <= 2**32: sys.exit(1)\n"
+                 "print('%d.%d.%d'%sys.version_info[:3])")
+        code, out, _ = run_text([str(exe), "-c", probe], timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     if code != 0:
@@ -142,7 +144,9 @@ def python_candidates() -> list[tuple[str, tuple[int, int, int], str]]:
         except (OSError, subprocess.SubprocessError):
             pass
         for name in ("python", "python3"):
-            add(shutil.which(name), name)
+            exe = shutil.which(name)
+            if exe and Path(exe).parent.name.lower() != "windowsapps":
+                add(exe, name)
     else:
         for name in ("python3.12", "python3.11", "python3.10", "python3.9", "python3"):
             add(shutil.which(name), name)
@@ -219,6 +223,30 @@ def best_ready_candidate(candidates):
     return ready[0]
 
 
+def gpu_runtime(args) -> str | None:
+    """优先使用项目内单独配置的 CUDA 环境，不覆盖已有的 CPU 环境。"""
+    if args.cuda == "off" or args.no_venv or args.python or args.reinstall or args.new_venv:
+        return None
+    exe = VENV_DIR / "gpu-runtime" / ("Scripts/python.exe" if IS_WIN else "bin/python")
+    if not exe.is_file():
+        return None
+    version = py_version(exe)
+    if version and MIN_PY <= version[:2] < MAX_PY and not missing_required(str(exe)):
+        probe = ("import torch, torchvision; "
+                 "torchvision.ops.nms(torch.ones(1,4,device='cuda:0'),"
+                 "torch.ones(1,device='cuda:0'),0.5); "
+                 "print(torch.cuda.get_device_name(0))")
+        try:
+            status, name, _ = run_text([str(exe), "-c", probe], timeout=60)
+            if status == 0:
+                log(f"[环境] GPU 推理 cuda:0 {name.strip()}（{exe}）")
+                return str(exe)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    log("[环境] 独立 GPU 环境不可用，继续检查常规环境")
+    return None
+
+
 def ensure_interpreter(args) -> str:
     if args.no_venv:
         base, version = pick_python(args.python, for_venv=False)
@@ -231,8 +259,12 @@ def ensure_interpreter(args) -> str:
         if version and MIN_PY <= version[:2] < MAX_PY:
             log(f"[环境] 复用虚拟环境 .venv（Python {'.'.join(map(str, version))}）")
             return str(existing)
-        log("[环境] .venv 已损坏或版本不兼容，正在重建…")
-        shutil.rmtree(VENV_DIR, ignore_errors=True)
+        backup = ROOT / time.strftime(".venv-backup-%Y%m%d-%H%M%S")
+        try:
+            VENV_DIR.rename(backup)
+        except OSError as exc:
+            die(f"无法备份旧环境，请关闭占用 .venv 的程序后重试：{exc}")
+        log(f"[环境] 旧 .venv 不可用，已保留到 {backup}")
 
     # 本机已有装好依赖的环境（例如 conda dl-gpu）时直接复用，避免重复下载几 GB
     if not args.python and not args.reinstall and not getattr(args, "new_venv", False):
@@ -294,50 +326,52 @@ def install_dependencies(python_exe: str, args) -> None:
     marker = VENV_DIR / ".smoke-deps.json"
     signature = hashlib.sha256()
     signature.update(REQUIREMENTS.read_bytes())
-    signature.update(f"{platform.python_version()}|{args.cuda}|{args.reinstall}".encode())
+    signature.update(f"{py_version(python_exe)}|{args.cuda}".encode())
     digest = signature.hexdigest()[:16]
     missing = missing_modules(python_exe)
     missing_required = [name for name in missing if name not in OPTIONAL_MODULES]
-    marker_data: dict = {}
+    marker_data = {}
     try:
-        marker_data = json.loads(marker.read_text(encoding="utf-8"))
+        saved = json.loads(marker.read_text(encoding="utf-8"))
+        if isinstance(saved, dict):
+            marker_data = saved
     except (OSError, ValueError):
         pass
 
     if not args.reinstall and not missing_required:
-        if not VENV_DIR.exists():
+        # 手动配置的项目环境没有启动器记录，默认沿用，避免重装已有的 torch。
+        if (args.cuda in ("auto", "off") and not marker.exists()
+                and Path(python_exe) == venv_python() and not missing):
+            log("[依赖] 复用已有 .venv，未校验版本；如需按依赖清单安装请使用 --reinstall")
+            return
+        if Path(python_exe) != venv_python():
             log("[依赖] 当前解释器依赖齐全，跳过安装")
             return
-        try:
-            if marker_data.get("digest") == digest:
-                log("[依赖] 已安装且与 requirements 一致，跳过安装")
-                return
-        except (OSError, ValueError):
-            pass
+        if marker_data.get("digest") == digest:
+            log("[依赖] 已安装且与 requirements 一致，跳过安装")
+            return
 
     step("安装 Python 依赖（首次需要下载 torch，可能几分钟）")
     pip = [python_exe, "-m", "pip"]
     if run(pip + ["install", "--upgrade", "pip", "setuptools", "wheel"]).returncode != 0:
         log("[提示] pip 自升级失败，继续尝试安装依赖")
 
-    need_torch = (args.reinstall
-                  or any(name in missing for name in ("torch", "torchvision"))
-                  # CUDA/CPU 模式变化时必须重装 torch，否则 .venv 会一直沿用旧变体
-                  or marker_data.get("torch_index") not in (None, torch_index(args) or "pypi"))
-    if need_torch:
-        index = torch_index(args)
-        command = pip + ["install", *TORCH_PKGS]
-        if index:
-            command += ["--index-url", index]
-        log(f"[依赖] torch 安装源：{index or 'PyPI（macOS）'}")
-        if run(command).returncode != 0:
-            die("torch 安装失败。请检查网络；国内网络可先设置代理，或手动执行：\n  "
-                + " ".join(str(part) for part in command))
+    index = torch_index(args)
+    # 指定本地版本标识，防止 pip 把相同版本号的 CPU 和 CUDA 包视为相同。
+    variant = index.rsplit("/", 1)[-1] if IS_WIN and index else ""
+    packages = [f"{pkg}+{variant}" if variant else pkg for pkg in TORCH_PKGS]
+    command = pip + ["install", *packages]
+    if index:
+        command += ["--index-url", index]
+    log(f"[依赖] torch 安装源：{index or 'PyPI（macOS）'}")
+    if run(command).returncode != 0:
+        die("torch 安装失败。请检查网络；可用 start.bat --cuda off 尝试 CPU 版，或手动执行：\n  "
+            + " ".join(str(part) for part in command))
 
     command = pip + ["install", "-r", str(REQUIREMENTS)]
     if run(command).returncode != 0:
         log("[提示] 默认源安装失败，改用阿里云镜像重试…")
-        mirror = command + ["-i", PIP_MIRROR, "--trusted-host", "mirrors.aliyun.com"]
+        mirror = command + ["-i", PIP_MIRROR]
         if run(mirror).returncode != 0:
             die("依赖安装失败。请检查网络后重试，或手动执行：\n  "
                 + " ".join(str(part) for part in mirror))
@@ -347,8 +381,8 @@ def install_dependencies(python_exe: str, args) -> None:
         die("依赖安装后仍缺少模块：" + ", ".join(name for name in missing if name not in OPTIONAL_MODULES))
     if "imageio_ffmpeg" in missing:
         log("[提示] imageio-ffmpeg 未装上；系统有 ffmpeg 时不影响转码")
-    if VENV_DIR.exists():
-        marker.write_text(json.dumps({"digest": digest, "torch_index": torch_index(args) or "pypi"}),
+    if Path(python_exe) == venv_python():
+        marker.write_text(json.dumps({"digest": digest, "torch_index": index or "pypi"}),
                           encoding="utf-8")
     log("[依赖] 安装完成")
 
@@ -495,7 +529,9 @@ def start_docker_mysql(docker: str, values: dict[str, str], python_exe: str) -> 
                    "up", "-d", "--wait"]
         if run(command).returncode != 0:
             log("[数据库] compose --wait 失败，改为后台启动并轮询…")
-            run([docker, "compose", "-f", str(COMPOSE_FILE), "--env-file", str(ENV_FILE), "up", "-d"])
+            if run(command[:-1]).returncode != 0:
+                log("[数据库] Docker Compose 启动失败，跳过容器等待")
+                return None
     else:
         log("[数据库] 容器 smoke-mysql 已在运行")
 
@@ -607,7 +643,14 @@ def launch(python_exe: str, host: str, port: int, database_url: str, database_la
     env["WEB_HOST"] = host
     env["WEB_PORT"] = str(port)
     env["SMOKE_DATABASE_URL"] = database_url
+    if args.cuda == "off":
+        env["SMOKE_INFER_DEVICE"] = "cpu"
     env.setdefault("PYTHONUTF8", "1")
+    if IS_WIN:
+        # Conda 的 MKL 和 pip 的 torch 可能各带一个 OpenMP 运行库。
+        # 在导入 NumPy 前让 MKL 使用串行后端，保留 PyTorch 自身的并行计算。
+        env.setdefault("MKL_THREADING_LAYER", "SEQUENTIAL")
+        env.setdefault("OMP_NUM_THREADS", "2")
     url = f"http://{host}:{port}"
     log(f"  地址：{url}")
     log(f"  数据库：{database_label}（{mask_url(database_url)}）")
@@ -664,7 +707,10 @@ def check_report(args) -> None:
     log(("可用 Python：是" if supported else "可用 Python：否（需要 3.9–3.12）"))
 
     best = None
-    if venv_python().exists():
+    gpu = gpu_runtime(args)
+    if gpu:
+        python_exe = gpu
+    elif venv_python().exists() and py_version(venv_python()):
         python_exe = str(venv_python())
     else:
         best = best_ready_candidate(candidates)
@@ -706,10 +752,10 @@ def check_report(args) -> None:
         conda_guess = Path(python_exe).parent / "Library" / "bin" / "ffmpeg.exe" if python_exe else None
         if conda_guess and conda_guess.exists():
             ffmpeg = str(conda_guess)
-        elif bundled and Path(bundled).exists():
-            ffmpeg = bundled
         elif shutil.which("ffmpeg"):
             ffmpeg = shutil.which("ffmpeg")
+        elif bundled and Path(bundled).exists():
+            ffmpeg = bundled
     if ffmpeg:
         status, out, _ = run_text([ffmpeg, "-version"], timeout=15)
         first = out.splitlines()[0] if status == 0 and out else ffmpeg
@@ -790,8 +836,11 @@ def main() -> int:
         return 0
 
     ensure_env_file()
-    python_exe = ensure_interpreter(args)
-    if args.skip_install:
+    gpu = gpu_runtime(args)
+    python_exe = gpu or ensure_interpreter(args)
+    if gpu:
+        log("[依赖] CUDA 和 torchvision GPU 算子已验证")
+    elif args.skip_install:
         missing = missing_required(python_exe)
         if missing:
             die("指定跳过安装，但当前解释器缺少模块：" + ", ".join(missing))

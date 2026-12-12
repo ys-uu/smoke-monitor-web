@@ -4,6 +4,7 @@ __pycache__/
 *.tmp
 *.log
 .venv/
+.venv-backup-*/
 venv/
 
 # ===== 密钥 / 本机环境变量（.env.example 可提交）=====

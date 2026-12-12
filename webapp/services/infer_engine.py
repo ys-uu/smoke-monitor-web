@@ -228,7 +228,7 @@ def _draw_detections(frame, faces, boxes, votes, state):
         x1, y1, x2, y2 = face.box
         color = COLOR_FACE_ALARM if in_alarm else COLOR_FACE_NORMAL
         track_id = face.track_id if face.track_id is not None else -1
-        tag = f"ID{track_id} {'抽烟' if in_alarm else '正常'}"
+        tag = f"ID{track_id} {'smoking' if in_alarm else 'normal'}"
         if state.use_vote:
             tag += f" {count}/{state.window}"
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
