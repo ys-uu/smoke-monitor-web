@@ -48,11 +48,12 @@ def _settings(body, config):
     settings["stage1_weights"] = stage1_weights
     settings["stage2_weights"] = stage2_weights
 
-    # 第一阶段 ROI 固定像素外扩
-    expand_pad = body.get("expand_pad", config["DEFAULT_EXPAND_PAD"])
-    if type(expand_pad) is not int or not config["EXPAND_PAD_MIN"] <= expand_pad <= config["EXPAND_PAD_MAX"]:
-        raise ApiError(f"外扩像素必须是 {config['EXPAND_PAD_MIN']} 到 {config['EXPAND_PAD_MAX']} 之间的整数")
-    settings["expand_pad"] = expand_pad
+    # 第一阶段 ROI 四边比例：左右乘头宽、上下乘头高，正值外扩、负值内收
+    for name in ("roi_top", "roi_bottom", "roi_left", "roi_right"):
+        value = body.get(name, config[f"DEFAULT_{name.upper()}"])
+        if type(value) not in (int, float) or not config["ROI_RATIO_MIN"] <= value <= config["ROI_RATIO_MAX"]:
+            raise ApiError(f"{name} 必须是 {config['ROI_RATIO_MIN']} 到 {config['ROI_RATIO_MAX']} 之间的数值")
+        settings[name] = float(value)
 
     # 第一阶段推理尺寸（人脸/头部），必须命中下拉白名单
     stage1_imgsz = body.get("stage1_imgsz", config["DEFAULT_STAGE1_IMGSZ"])

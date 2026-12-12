@@ -14,7 +14,7 @@ _KEY: tuple | None = None
 
 def _key(params: InferParams) -> tuple:
     return (params.detector_kind, params.weights_path, params.face_weights_path, params.face_conf,
-            params.head_weights_path, params.head_conf, params.expand_pad, params.stage1_imgsz,
+            params.head_weights_path, params.head_conf, params.roi_ratio, params.stage1_imgsz,
             params.alarm_hold_frames,
             params.device, params.imgsz, params.conf, params.iou)
 
@@ -50,13 +50,14 @@ def selftest(app) -> dict:
     """
     started = time.time()
     p = InferParams(
-        detector_kind=app.config.get("DEFAULT_DETECTOR_KIND", "face"),
+        detector_kind=app.config.get("DEFAULT_DETECTOR_KIND", "head"),
         weights_path=app.config["DEFAULT_WEIGHTS"],
         face_weights_path=app.config["DEFAULT_FACE_WEIGHTS"],
         face_conf=app.config["DEFAULT_FACE_CONF"],
         head_weights_path=app.config["DEFAULT_HEAD_WEIGHTS"],
         head_conf=app.config["DEFAULT_HEAD_CONF"],
-        expand_pad=app.config["DEFAULT_EXPAND_PAD"],
+        roi_top=app.config["DEFAULT_ROI_TOP"], roi_bottom=app.config["DEFAULT_ROI_BOTTOM"],
+        roi_left=app.config["DEFAULT_ROI_LEFT"], roi_right=app.config["DEFAULT_ROI_RIGHT"],
         stage1_imgsz=app.config["DEFAULT_STAGE1_IMGSZ"],
         alarm_hold_frames=app.config["DEFAULT_ALARM_HOLD_FRAMES"],
         device=app.config.get("INFER_DEVICE", "auto"),

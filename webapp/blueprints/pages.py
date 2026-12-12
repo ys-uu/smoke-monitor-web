@@ -73,7 +73,7 @@ def health():
 
 @bp.post("/api/engine/selftest")
 def engine_selftest():
-    """自检默认人脸和香烟模型，返回设备、耗时和推理参数。"""
+    """自检默认头部和香烟模型，返回设备、耗时和推理参数。"""
     from ..services.engine_holder import selftest
 
     try:

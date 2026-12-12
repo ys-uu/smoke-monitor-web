@@ -19,9 +19,9 @@ class DetectionEvent(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     # 事件墙钟时间（本地时间，页面与 CSV 直接可读）
     event_time = db.Column(db.DateTime, nullable=False, default=datetime.now)
-    # 来源标识与展示信息：sample:<文件> / local:<hash> / upload:<id> / camera:0
+    # 来源标识与展示信息：upload:<id> / camera:0（历史事件可能含 sample:/local:）
     source_id = db.Column(db.String(64), nullable=False, default="")
-    source_type = db.Column(db.String(16), nullable=False, default="sample")
+    source_type = db.Column(db.String(16), nullable=False, default="upload")
     source_name = db.Column(db.String(255), nullable=False, default="")
     # 文件源定位信息（实时流可为空）
     frame_index = db.Column(db.Integer, nullable=True)

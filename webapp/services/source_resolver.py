@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import math
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
 from ..api import ApiError
-from ..config import PROJ_ROOT
 
 
 @dataclass(frozen=True)
@@ -37,19 +34,6 @@ def _video_file(path: Path, config, root: Path | None = None) -> Path:
     return path
 
 
-def list_samples(config):
-    root = config["SAMPLE_VIDEO_DIR"]
-    items = []
-    if root.is_dir():
-        for path in sorted(root.iterdir(), key=lambda entry: entry.name.casefold()):
-            try:
-                resolved = _video_file(path, config, root)
-                items.append({"name": path.name, "size_bytes": resolved.stat().st_size})
-            except (ApiError, OSError):
-                continue
-    return items
-
-
 def resolve_source(kind, source, config) -> VideoSource:
     if kind == "camera":
         index = config["CAMERA_DEFAULT_INDEX"] if source is None else source
@@ -57,51 +41,30 @@ def resolve_source(kind, source, config) -> VideoSource:
             raise ApiError("摄像头编号必须是 0 到 99 的整数")
         return VideoSource(kind, f"camera:{index}", f"摄像头 {index}", index)
 
-    if kind not in ("sample", "local", "upload"):
+    # Web 端视频源只有「上传视频」与「摄像头」两种
+    if kind != "upload":
         raise ApiError("不支持该视频来源")
     if not isinstance(source, str) or not source.strip() or "\0" in source:
-        raise ApiError("请选择或填写视频来源")
+        raise ApiError("请选择要上传的视频")
 
-    if kind == "sample":
-        if any(char in source for char in "/\\:"):
-            raise ApiError("样例来源必须是样例列表中的文件名")
-        root = config["SAMPLE_VIDEO_DIR"]
-        path = _video_file(root / source, config, root)
-        key = f"sample:{source}"
-        if len(key) > 64:
-            key = "sample:" + hashlib.sha256(source.encode()).hexdigest()[:32]
-        return VideoSource(kind, key, source[:255], str(path))
-
-    if kind == "upload":
-        if not re.fullmatch(r"[0-9a-f]{32}", source):
-            raise ApiError("上传文件编号无效")
-        root = config["UPLOAD_DIR"]
-        folder = root / source
-        try:
-            if not folder.resolve().is_relative_to(root.resolve()):
-                raise ApiError("上传路径超出允许范围")
-            meta = json.loads((folder / "upload.json").read_text(encoding="utf-8"))
-            extension = meta["extension"]
-            name = meta["name"]
-        except ApiError:
-            raise
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-            raise ApiError("已上传的视频不存在，请重新上传") from exc
-        if not isinstance(name, str) or not isinstance(extension, str) or extension not in config["ALLOWED_VIDEO_EXTS"]:
-            raise ApiError("已上传的视频格式无效")
-        path = _video_file(folder / f"video{extension}", config, root)
-        return VideoSource(kind, f"upload:{source}", name[:255], str(path))
-
-    raw = source.strip().strip('"')
-    if raw.startswith(("\\\\", "//")) or "://" in raw:
-        raise ApiError("请输入本机视频路径")
-    path = Path(raw).expanduser()
-    path = _video_file(PROJ_ROOT / path, config)
-    roots = config["LOCAL_PATH_ALLOWED_ROOTS"]
-    if roots != "*" and not any(path.is_relative_to(root.resolve()) for root in roots):
-        raise ApiError("视频路径超出允许范围")
-    key = hashlib.sha256(os.path.normcase(str(path)).encode()).hexdigest()[:32]
-    return VideoSource(kind, f"local:{key}", path.name[:255], str(path))
+    if not re.fullmatch(r"[0-9a-f]{32}", source):
+        raise ApiError("上传文件编号无效")
+    root = config["UPLOAD_DIR"]
+    folder = root / source
+    try:
+        if not folder.resolve().is_relative_to(root.resolve()):
+            raise ApiError("上传路径超出允许范围")
+        meta = json.loads((folder / "upload.json").read_text(encoding="utf-8"))
+        extension = meta["extension"]
+        name = meta["name"]
+    except ApiError:
+        raise
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        raise ApiError("已上传的视频不存在，请重新上传") from exc
+    if not isinstance(name, str) or not isinstance(extension, str) or extension not in config["ALLOWED_VIDEO_EXTS"]:
+        raise ApiError("已上传的视频格式无效")
+    path = _video_file(folder / f"video{extension}", config, root)
+    return VideoSource(kind, f"upload:{source}", name[:255], str(path))
 
 
 def save_upload(file, long_edge, config):

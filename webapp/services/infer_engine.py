@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import torch
 from ..config import FACE_WEIGHTS
-from .face_detector import FaceDetector, FaceRegion, new_face_tracker
+from .face_detector import FaceDetector, FaceRegion, RoiRatio, new_face_tracker
 from .head_detector import HeadDetector
 from .model_loader import load_yolo
 
@@ -31,6 +31,8 @@ COLOR_ALARM_BG = (0, 0, 200)         # ALARM 红底（BGR）
 ALARM_BOX_WIDTH = 232                # ALARM 角标像素宽，与 CLI 相同
 HUD_HEIGHT = 34                      # 顶部 HUD 高度
 GLOBAL_NMS_IOU = 0.40
+# 二阶段单次 predict 最多合并的 ROI 数：30 人教室也不会把整帧裁剪图一次性堆进显存
+CIG_BATCH_LIMIT = 8
 
 
 # ---------- 参数与运行状态 ----------
@@ -40,7 +42,9 @@ class InferParams:
     """一次会话的推理参数（由 M3 start 传入并做范围校验，运行中固定不变）。"""
     weights_path: str = ""    # .pt 绝对路径
     device: str = "auto"      # auto / 0（GPU）/ cpu
-    imgsz: int = 960
+    # 二阶段推理尺寸：ROI 裁剪图本身只有百像素级，默认取训练尺寸 640；
+    # 用 960 等于把 100×100 的图放大 9 倍去推理，算力全花在插值出来的像素上
+    imgsz: int = 640
     conf: float = 0.35
     iou: float = 0.70
     use_vote: bool = False
@@ -52,12 +56,20 @@ class InferParams:
     detector_kind: str = "face"
     head_weights_path: str = ""   # detector_kind="head" 时使用的头部权重
     head_conf: float = 0.35
-    # 第一阶段 ROI 固定像素外扩（不随框大小变化），前端可调
-    expand_pad: int = 15
+    # 第一阶段 ROI 四边相对头框的比例：左右乘头宽、上下乘头高；负值向内收。
+    # 用比例而非像素，ROI 随人的远近一起缩放，可把焦点压到下巴/嘴前
+    roi_top: float = 0.2
+    roi_bottom: float = 0.2
+    roi_left: float = 0.2
+    roi_right: float = 0.2
     # 第一阶段推理尺寸（人脸/头部），前端下拉可调，默认 640
     stage1_imgsz: int = 640
     # 报警红框保持帧数：报警后短暂漏检仍保持红框，避免逐帧闪烁；0=关闭
     alarm_hold_frames: int = 12
+
+    @property
+    def roi_ratio(self) -> RoiRatio:
+        return RoiRatio(self.roi_top, self.roi_bottom, self.roi_left, self.roi_right)
 
     def validate(self) -> None:
         if not (0.01 <= self.conf <= 1.0):
@@ -84,8 +96,10 @@ class InferParams:
                 raise ValueError("head_weights_path 不能为空")
             if not (0.01 <= self.head_conf <= 1.0):
                 raise ValueError("head_conf 应在 [0.01, 1.0] 范围")
-        if not (0 <= self.expand_pad <= 200):
-            raise ValueError("expand_pad 应在 [0, 200] 范围")
+        for name in ("roi_top", "roi_bottom", "roi_left", "roi_right"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not -1.0 <= value <= 2.0:
+                raise ValueError(f"{name} 应在 [-1.0, 2.0] 范围")
         if self.stage1_imgsz < 32 or self.stage1_imgsz > 1920 or self.stage1_imgsz % 32:
             raise ValueError("一阶段推理尺寸必须是 32 到 1920 之间的 32 的倍数")
         if not (0 <= self.alarm_hold_frames <= 120):
@@ -102,7 +116,7 @@ class InferParams:
             "head_weights_path": self.head_weights_path,
             "head_model_name": Path(self.head_weights_path).name if self.head_weights_path else "",
             "head_conf": self.head_conf,
-            "expand_pad": self.expand_p,
+            **self.roi_ratio.to_dict(),
             "stage1_imgsz": self.stage1_imgsz,
             "alarm_hold_frames": self.alarm_hold_frames,
             "device": self.device,
@@ -214,7 +228,7 @@ def _draw_detections(frame, faces, boxes, votes, state):
         x1, y1, x2, y2 = face.box
         color = COLOR_FACE_ALARM if in_alarm else COLOR_FACE_NORMAL
         track_id = face.track_id if face.track_id is not None else -1
-        tag = f"ID{track_id} {'SMOKE' if in_alarm else 'normal'}"
+        tag = f"ID{track_id} {'抽烟' if in_alarm else '正常'}"
         if state.use_vote:
             tag += f" {count}/{state.window}"
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
@@ -262,7 +276,7 @@ class InferEngine:
         # 预热一次，避免首帧明显卡顿；M3 加载失败可返回明确错误给前端
         dummy = np.zeros((64, 64, 3), dtype=np.uint8)
         self.face_detector.predict(dummy)
-        self._predict_crop(dummy)
+        self._predict_crops([dummy])
 
     @staticmethod
     def _resolve_device(device: str) -> str:
@@ -283,23 +297,39 @@ class InferEngine:
                 return self.device
         return "CPU"
 
-    def _predict_crop(self, crop):
+    def _predict_crops(self, crops: list):
+        """一次 predict 处理一批 ROI 裁剪图，返回与 crops 顺序一致的 Results 列表。
+
+        Ultralytics 8.0.200 每次 predict 都会重建 predictor 并跑一次 warmup 前向，
+        逐头调用等于每个头都白付一次固定开销；整批传入可把这份开销摊薄。
+        """
         p = self.params
-        return self.model.predict(crop, imgsz=p.imgsz, conf=p.conf, iou=p.iou,
-                                  device=self.device, verbose=False)[0].boxes
+        return self.model.predict(crops, imgsz=p.imgsz, conf=p.conf, iou=p.iou,
+                                  device=self.device, verbose=False)
 
     def _detect_cigarettes(self, frame, faces: list[FaceRegion]) -> list[dict]:
-        candidates = []
+        if not faces:
+            return []
+        crops = []
+        rois = []
         for face in faces:
             left, top, right, bottom = face.crop
             cv2.rectangle(frame, (left, top), (right, bottom), COLOR_ROI, 1)
-            crop = frame[top:bottom, left:right].copy()
-            for box in self._predict_crop(crop):
-                x1, y1, x2, y2 = box.xyxy[0].tolist()
-                x1, y1 = max(left, int(left + x1)), max(top, int(top + y1))
-                x2, y2 = min(right, int(left + x2)), min(bottom, int(top + y2))
-                if x2 > x1 and y2 > y1:
-                    candidates.append(([x1, y1, x2 - x1, y2 - y1], float(box.conf[0])))
+            crops.append(frame[top:bottom, left:right].copy())
+            rois.append((left, top, right, bottom))
+
+        candidates = []
+        for start in range(0, len(crops), CIG_BATCH_LIMIT):
+            chunk = crops[start:start + CIG_BATCH_LIMIT]
+            results = self._predict_crops(chunk)
+            for (left, top, right, bottom), result in zip(
+                    rois[start:start + CIG_BATCH_LIMIT], results, strict=True):
+                for box in result.boxes:
+                    x1, y1, x2, y2 = box.xyxy[0].tolist()
+                    x1, y1 = max(left, int(left + x1)), max(top, int(top + y1))
+                    x2, y2 = min(right, int(left + x2)), min(bottom, int(top + y2))
+                    if x2 > x1 and y2 > y1:
+                        candidates.append(([x1, y1, x2 - x1, y2 - y1], float(box.conf[0])))
 
         # Neighboring faces can produce overlapping crops and detect the same cigarette twice.
         if not candidates:
@@ -321,7 +351,7 @@ class InferEngine:
         - draw=False 时仅推理，返回的 JPEG 为原图（仍带检测信息，供未来“无框画面”选项使用）。
         """
         t0 = time.perf_counter()
-        faces = self.face_detector.detect(frame, state.tracker, self.params.expand_pad)
+        faces = self.face_detector.detect(frame, state.tracker, self.params.roi_ratio)
         # The reference script draws each ROI guide before extracting that crop.
         marked = frame.copy() if draw or faces else frame
         boxes = self._detect_cigarettes(marked, faces)

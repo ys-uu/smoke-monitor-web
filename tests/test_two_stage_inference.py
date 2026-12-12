@@ -4,25 +4,39 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from webapp.services.face_detector import FaceRegion, face_region
+from webapp.services.face_detector import FaceRegion, RoiRatio, face_region
 from webapp.services.head_detector import head_region
 from webapp.services.infer_engine import InferEngine, InferParams, new_vote_state
 
 
 class TwoStageInferenceTests(unittest.TestCase):
-    def test_face_roi_expands_by_fixed_pad_and_clips_to_frame(self):
-        # 固定外扩 3 像素：(2,3,22,33) → 左上被画面裁到 0，右下 (25,36)
-        region = face_region((2, 3, 22, 33), track_id=7, width=40, height=40, expand_pad=3)
-        self.assertEqual(region, FaceRegion((2, 3, 22, 33), (0, 0, 25, 36), 7))
-        # 外扩 0 时 2×2 小框 ROI 不足 4 像素，应判无效
-        self.assertIsNone(face_region((0, 0, 2, 2), track_id=None, width=40, height=40, expand_pad=0))
+    def test_face_roi_scales_with_box_and_clips_to_frame(self):
+        # 四边统一 0.2 倍：2 宽 20、高 30 的框各扩 4/6 像素，左上被画面裁到 0
+        region = face_region((2, 3, 22, 33), track_id=7, width=40, height=40, ratio=RoiRatio.uniform(0.2))
+        self.assertEqual(region, FaceRegion((2, 3, 22, 33), (0, 0, 26, 39), 7))
+        # 比例 0 时 2×2 小框 ROI 不足 4 像素，应判无效
+        self.assertIsNone(face_region((0, 0, 2, 2), track_id=None, width=40, height=40, ratio=RoiRatio.uniform(0)))
 
-    def test_head_roi_expands_by_fixed_pad_and_clips_to_frame(self):
-        # 头部框与人脸框同口径，固定外扩 3 像素 → ROI (0,0,25,36)
-        region = head_region((2, 3, 22, 33), track_id=7, width=40, height=40, expand_pad=3)
-        self.assertEqual(region, FaceRegion((2, 3, 22, 33), (0, 0, 25, 36), 7))
-        # 退化框（x2<=x1）无论外扩多少都应判无效
-        self.assertIsNone(head_region((5, 5, 5, 5), track_id=None, width=40, height=40, expand_pad=3))
+    def test_head_roi_scales_with_box_and_clips_to_frame(self):
+        # 头部框与人脸框同口径，四边统一 0.2 倍 → ROI (0,0,26,39)
+        region = head_region((2, 3, 22, 33), track_id=7, width=40, height=40, ratio=RoiRatio.uniform(0.2))
+        self.assertEqual(region, FaceRegion((2, 3, 22, 33), (0, 0, 26, 39), 7))
+        # 退化框（x2<=x1）无论比例多少都应判无效
+        self.assertIsNone(head_region((5, 5, 5, 5), track_id=None, width=40, height=40, ratio=RoiRatio.uniform(0.2)))
+
+    def test_head_roi_ratio_is_relative_and_can_bias_downward(self):
+        # 低头场景：上面收 0.25×高（负值向内）、下面放 0.75×高、左右各扩 0.1×宽
+        ratio = RoiRatio(top=-0.25, bottom=0.75, left=0.1, right=0.1)
+        region = head_region((10, 10, 30, 30), track_id=None, width=60, height=60, ratio=ratio)
+        # x: 10-2=8, 30+2=32；y: 10-(-5)=15, 30+15=45
+        self.assertEqual(region.crop, (8, 15, 32, 45))
+        # 大框同样比例得到成比例放大的 ROI（左右各 4、上收 10、下放 30），证明随尺度自动缩放
+        big = head_region((10, 10, 50, 50), track_id=None, width=90, height=90, ratio=ratio)
+        self.assertEqual(big.crop, (6, 20, 54, 80))
+        # ROI 被收得过小时退回原始检测框，不能把整颗头裁没
+        tight = face_region((10, 10, 30, 30), track_id=None, width=60, height=60,
+                            ratio=RoiRatio.uniform(-0.5))
+        self.assertEqual(tight.crop, (10, 10, 30, 30))
 
     def test_infer_params_validates_detector_kind(self):
         head = InferParams(weights_path="cig.pt", detector_kind="head", head_weights_path="h.pt")
@@ -34,14 +48,15 @@ class TwoStageInferenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bad.validate()  # 非法 kind 应报错
 
-    def test_infer_params_validates_expand_pad(self):
+    def test_infer_params_validates_roi_ratio(self):
         ok_kwargs = dict(weights_path="cig.pt", detector_kind="head", head_weights_path="h.pt")
-        InferParams(expand_pad=0, **ok_kwargs).validate()    # 下界 0 应通过
-        InferParams(expand_pad=200, **ok_kwargs).validate()  # 上界 200 应通过
+        InferParams(roi_top=-1.0, roi_bottom=2.0, roi_left=0, roi_right=0.2, **ok_kwargs).validate()
         with self.assertRaises(ValueError):
-            InferParams(expand_pad=-1, **ok_kwargs).validate()
+            InferParams(roi_top=-1.01, **ok_kwargs).validate()
         with self.assertRaises(ValueError):
-            InferParams(expand_pad=201, **ok_kwargs).validate()
+            InferParams(roi_bottom=2.01, **ok_kwargs).validate()
+        with self.assertRaises(ValueError):
+            InferParams(roi_left="0.2", **ok_kwargs).validate()
 
     def test_infer_params_validates_stage1_imgsz(self):
         ok_kwargs = dict(weights_path="cig.pt", detector_kind="head", head_weights_path="h.pt")
@@ -76,16 +91,19 @@ class TwoStageInferenceTests(unittest.TestCase):
         ])
         first = SimpleNamespace(boxes=[SimpleNamespace(xyxy=np.array([[30, 25, 43, 34]]), conf=[0.91])])
         second = SimpleNamespace(boxes=[SimpleNamespace(xyxy=np.array([[14, 15, 27, 24]]), conf=[0.88])])
-        engine.model.predict.side_effect = [[first], [second], [first], [second]]
+        # 整帧所有 ROI 合并成一次 predict：每帧返回一批 Results，顺序与 crops 一致
+        engine.model.predict.side_effect = [[first, second], [first, second]]
         frame = np.zeros((100, 120, 3), dtype=np.uint8)
         state = new_vote_state(engine.params)
         _, info = engine.process_frame(frame, state, draw=False)
 
         self.assertEqual(info["face_count"], 2)
         self.assertEqual(info["boxes"], [{"xyxy": [40, 35, 53, 44], "conf": 0.91, "cls_name": "cig"}])
-        crops = [call.args[0] for call in engine.model.predict.call_args_list]
-        self.assertEqual([crop.shape[:2] for crop in crops], [(50, 60), (55, 70)])
-        self.assertTrue(np.all(crops[0][0, 0] == 180))
+        batches = [call.args[0] for call in engine.model.predict.call_args_list]
+        self.assertEqual(len(batches), 1)  # 整帧两个 ROI 只调一次 predict
+        self.assertEqual([[crop.shape[:2] for crop in batch] for batch in batches],
+                         [[(50, 60), (55, 70)]])
+        self.assertTrue(np.all(batches[0][0][0, 0] == 180))
         self.assertFalse(frame.any())
         self.assertEqual(info["vote_sum"], 1)
         self.assertTrue(info["is_alarm"])  # 有烟即报：第一帧就报警，不再等投票攒够
