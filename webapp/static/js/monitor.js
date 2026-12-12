@@ -3,7 +3,6 @@ import { api, byId, feedback, post } from "./api.js";
 const form = byId("monitor-form");
 const inputs = byId("monitor-inputs");
 const sourceType = byId("source-type");
-const samples = byId("sample-source");
 const uploadInput = byId("upload-source");
 const progress = byId("upload-progress");
 const stream = byId("monitor-stream");
@@ -17,7 +16,7 @@ const stage1Model = byId("stage1-model");
 const stage2Model = byId("stage2-model");
 const transcodeLongEdge = byId("transcode-long-edge");
 const sessions = { idle: "待启动", starting: "正在加载模型", running: "监控中", stopping: "正在停止", ended: "播放完毕", error: "运行异常" };
-const numericSettings = ["conf", "iou", "imgsz", "cooldown", "vote_window", "vote_threshold", "expand_pad", "stage1_imgsz", "alarm_hold_frames"];
+const numericSettings = ["conf", "iou", "imgsz", "cooldown", "vote_window", "vote_threshold", "roi_top", "roi_bottom", "roi_left", "roi_right", "stage1_imgsz", "alarm_hold_frames"];
 const toggleSettings = ["heartbeat", "save_record", "loop", "use_vote"];
 const kindSettings = ["stage1_model", "stage2_model"];   // 字符串型选择，不做 Number 转换
 let defaults;
@@ -36,8 +35,7 @@ function setText(id, value) {
 
 function updateButtons() {
   inputs.disabled = !defaults || Boolean(action) || status.running;
-  startButton.disabled = inputs.disabled || (sourceType.value === "sample" && !samples.value)
-    || (sourceType.value === "upload" && !uploadId);
+  startButton.disabled = inputs.disabled || (sourceType.value === "upload" && !uploadId);
   stopButton.disabled = Boolean(action) || !status.running || status.state === "stopping";
 }
 
@@ -182,8 +180,7 @@ async function runAction(name, handler, resultElement) {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   const kind = sourceType.value;
-  const values = { sample: samples.value, local: form.elements.local.value.trim(),
-    upload: uploadId, camera: Number(form.elements.camera.value) };
+  const values = { upload: uploadId, camera: Number(form.elements.camera.value) };
   const body = { source_type: kind, source: values[kind] };
   numericSettings.forEach((name) => { body[name] = Number(form.elements[name].value); });
   toggleSettings.forEach((name) => { body[name] = form.elements[name].checked; });
@@ -254,22 +251,11 @@ uploadInput.addEventListener("change", () => {
   }, sourceFeedback);
 });
 
-byId("probe-source").addEventListener("click", () => {
-  void runAction("probe", async () => {
-    feedback(sourceFeedback, "正在检查视频…");
-    const { probe } = await post("/api/sources/resolve-local", { path: form.elements.local.value.trim() });
-    const duration = probe.duration_sec == null ? "" : ` · ${probe.duration_sec} 秒`;
-    feedback(sourceFeedback, `${probe.width} × ${probe.height} · ${probe.fps} FPS${duration}`, "success");
-  }, sourceFeedback);
-});
-
-form.elements.local.addEventListener("input", () => feedback(sourceFeedback, ""));
 form.elements.vote_window.addEventListener("input", updateVoteLimit);
 form.elements.use_vote.addEventListener("change", updateVoteLimit);
 parameters.open = !window.matchMedia("(max-width: 800px)").matches;
 parameters.addEventListener("invalid", () => { parameters.open = true; }, true);
 sourceType.addEventListener("change", updateSource);
-samples.addEventListener("change", updateButtons);
 stream.addEventListener("error", () => {
   stream.hidden = true;
   placeholder.hidden = false;
@@ -285,9 +271,6 @@ document.addEventListener("smoke-tab", (event) => {
 async function loadDefaults() {
   try {
     defaults = await api("/api/config/defaults");
-    samples.replaceChildren(...defaults.samples.map(({ name }) => new Option(name, name)));
-    if (!defaults.samples.length) samples.add(new Option("没有样例视频", ""));
-    else if (defaults.samples.some(({ name }) => name === "smoke_test2.mp4")) samples.value = "smoke_test2.mp4";
     form.elements.camera.value = defaults.camera_default;
     uploadInput.accept = defaults.exts.join(",");
     fillModelSelects();

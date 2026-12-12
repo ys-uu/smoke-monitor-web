@@ -75,22 +75,11 @@
             <legend>视频源</legend>
             <label class="field">来源类型
               <select id="source-type" name="source_type">
-                <option value="sample">样例视频</option>
-                <option value="local">本机路径</option>
                 <option value="upload">上传视频</option>
                 <option value="camera">摄像头</option>
               </select>
             </label>
-            <div data-source="sample">
-              <label class="field">选择样例<select id="sample-source" name="sample" required></select></label>
-            </div>
-            <div data-source="local" hidden>
-              <label class="field">视频文件路径
-                <input name="local" type="text" placeholder="例如 samples/smoke_test2.mp4" required disabled>
-              </label>
-              <button id="probe-source" class="btn btn-outline" type="button">检查路径</button>
-            </div>
-            <div data-source="upload" hidden>
+            <div data-source="upload">
               <label class="field">选择视频文件<input id="upload-source" type="file" disabled></label>
               <label class="field">转码长边（源视频更大才压缩，小视频原样保留）
                 <select id="transcode-long-edge" name="long_edge" disabled></select>
@@ -121,13 +110,20 @@
                   <select name="stage1_imgsz"></select>
                 </label>
                 <label class="field">二阶段推理尺寸
-                  <select name="imgsz"><option>320</option><option>480</option><option>640</option><option selected>960</option></select>
+                  <select name="imgsz"><option>320</option><option>480</option><option selected>640</option><option>960</option></select>
                 </label>
                 <label class="field">香烟置信度<input name="conf" type="number" min="0.05" max="0.95" step="0.01" value="0.35" required></label>
                 <label class="field">区域内 NMS IoU<input name="iou" type="number" min="0.1" max="0.9" step="0.01" value="0.70" required></label>
                 <label class="field">投票窗口<input name="vote_window" type="number" min="1" max="15" step="1" value="1" required disabled></label>
                 <label class="field">投票阈值<input name="vote_threshold" type="number" min="1" max="1" step="1" value="1" required disabled></label>
-                <label class="field">ROI 外扩像素<input name="expand_pad" type="number" min="0" max="200" step="1" value="15" required></label>
+                <div class="field pad-field">ROI 比例（左右×头宽、上下×头高，负值内收）
+                  <div class="pad-grid">
+                    <label>上<input name="roi_top" type="number" min="-1" max="2" step="0.05" value="-0.4" required></label>
+                    <label>下<input name="roi_bottom" type="number" min="-1" max="2" step="0.05" value="0.2" required></label>
+                    <label>左<input name="roi_left" type="number" min="-1" max="2" step="0.05" value="0.25" required></label>
+                    <label>右<input name="roi_right" type="number" min="-1" max="2" step="0.05" value="0.25" required></label>
+                  </div>
+                </div>
                 <label class="field">冷却时间 (秒)<input name="cooldown" type="number" min="5" max="300" step="any" value="10" required></label>
                 <label class="field">红框保持帧数<input name="alarm_hold_frames" type="number" min="0" max="120" step="1" value="12" required></label>
               </div>

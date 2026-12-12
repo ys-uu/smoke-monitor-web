@@ -1,10 +1,8 @@
-from pathlib import Path
-
 from flask import Blueprint, current_app, request
 
-from ..api import ApiError, api_ok, json_object
+from ..api import ApiError, api_ok
 from ..services.model_catalog import list_stage1_models, list_stage2_models
-from ..services.source_resolver import list_samples, probe_video, resolve_source, save_upload
+from ..services.source_resolver import save_upload
 
 bp = Blueprint("sources", __name__)
 
@@ -24,31 +22,15 @@ def defaults():
         "transcode_default": config["DEFAULT_TRANSCODE_LONG_EDGE"],
         "stage1_imgsz_choices": config["STAGE1_IMGSZ_CHOICES"],
         "stage1_imgsz_default": config["DEFAULT_STAGE1_IMGSZ"],
-        "expand_pad": config["DEFAULT_EXPAND_PAD"],
-        "expand_pad_min": config["EXPAND_PAD_MIN"], "expand_pad_max": config["EXPAND_PAD_MAX"],
+        "roi_top": config["DEFAULT_ROI_TOP"], "roi_bottom": config["DEFAULT_ROI_BOTTOM"],
+        "roi_left": config["DEFAULT_ROI_LEFT"], "roi_right": config["DEFAULT_ROI_RIGHT"],
+        "roi_ratio_min": config["ROI_RATIO_MIN"], "roi_ratio_max": config["ROI_RATIO_MAX"],
         "alarm_hold_frames": config["DEFAULT_ALARM_HOLD_FRAMES"],
         "alarm_hold_min": config["ALARM_HOLD_MIN"], "alarm_hold_max": config["ALARM_HOLD_MAX"],
         "cooldown": config["EVENT_COOLDOWN_SEC"], "heartbeat": config["EVENT_HEARTBEAT_ENABLED"],
-        "samples": list_samples(config), "camera_default": config["CAMERA_DEFAULT_INDEX"],
+        "camera_default": config["CAMERA_DEFAULT_INDEX"],
         "exts": sorted(config["ALLOWED_VIDEO_EXTS"]), "upload_max_mb": config["MAX_UPLOAD_MB"],
     })
-
-
-@bp.get("/api/sources/samples")
-def samples():
-    return api_ok({"items": list_samples(current_app.config)})
-
-
-@bp.post("/api/sources/resolve-local")
-def resolve_local():
-    body = json_object()
-    source = resolve_source("local", body.get("path"), current_app.config)
-    path = Path(source.capture_input)
-    data = {"resolved_path": str(path), "exists": True, "is_file": True, "ext": path.suffix.lower(),
-            "size_bytes": path.stat().st_size, "in_allowed_root": True}
-    if body.get("probe", True):
-        data["probe"] = probe_video(str(path))
-    return api_ok(data)
 
 
 @bp.post("/api/sources/upload")

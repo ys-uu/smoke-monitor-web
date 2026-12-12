@@ -29,7 +29,7 @@ from webapp.config import Config  # noqa: E402
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="人脸与香烟两阶段推理的离线回归")
-    ap.add_argument("--video", default="samples/smoke_test2.mp4", help="样例视频（相对 Web 工程根）")
+    ap.add_argument("--video", default="samples/smoke_test.mp4", help="样例视频（相对 Web 工程根）")
     ap.add_argument("--weights", default=Config.DEFAULT_WEIGHTS)
     ap.add_argument("--face-weights", default=Config.DEFAULT_FACE_WEIGHTS)
     ap.add_argument("--face-conf", type=float, default=Config.DEFAULT_FACE_CONF)

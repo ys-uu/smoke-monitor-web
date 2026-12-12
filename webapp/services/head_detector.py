@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .face_detector import FaceRegion, new_face_tracker
+from .face_detector import FaceRegion, RoiRatio, new_face_tracker, roi_from_box
 from .model_loader import load_yolo
 
 HEAD_IMGSZ = 640
@@ -40,7 +40,7 @@ class HeadDetector:
         return self.model.predict(frame, imgsz=self.imgsz, conf=self.confidence,
                                  device=self.device, verbose=False)[0].boxes
 
-    def detect(self, frame, tracker, expand_pad: int) -> list[FaceRegion]:
+    def detect(self, frame, tracker, ratio: RoiRatio) -> list[FaceRegion]:
         boxes = self.predict(frame)
         if boxes is None or not len(boxes):
             return []
@@ -56,22 +56,17 @@ class HeadDetector:
         height, width = frame.shape[:2]
         regions = []
         for coordinates, track_id in observations:
-            region = head_region(coordinates, track_id, width, height, expand_pad)
+            region = head_region(coordinates, track_id, width, height, ratio)
             if region is not None:
                 regions.append(region)
         return regions
 
 
 def head_region(coordinates, track_id: int | None, width: int, height: int,
-                expand_pad: int) -> FaceRegion | None:
-    """头部框按固定像素外扩并裁剪到画面边界，返回与 FaceRegion 同构的区域。"""
+                ratio: RoiRatio) -> FaceRegion | None:
+    """头部框按四边比例裁 ROI（与 face 共用同一套规则），返回与 FaceRegion 同构的区域。"""
     x1, y1, x2, y2 = map(int, coordinates)
-    if x2 <= x1 or y2 <= y1:
-        return None
-    # 固定像素外扩（宽高同一值），不随框大小变化，再裁剪到画面边界
-    pad_x = pad_y = int(expand_pad)
-    roi = (max(0, x1 - pad_x), max(0, y1 - pad_y),
-           min(width, x2 + pad_x), min(height, y2 + pad_y))
-    if roi[2] - roi[0] < 4 or roi[3] - roi[1] < 4:
+    roi = roi_from_box((x1, y1, x2, y2), width, height, ratio)
+    if roi is None:
         return None
     return FaceRegion((x1, y1, x2, y2), roi, track_id)

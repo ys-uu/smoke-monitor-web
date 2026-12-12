@@ -120,7 +120,8 @@ class SessionManager:
                 head_weights_path=stage1_weights if detector_kind == "head" else config["DEFAULT_HEAD_WEIGHTS"],
                 head_conf=config["DEFAULT_HEAD_CONF"],
                 **{key: settings[key] for key in ("conf", "iou", "imgsz", "use_vote", "vote_window",
-                                                   "vote_threshold", "expand_pad", "stage1_imgsz",
+                                                   "vote_threshold", "roi_top", "roi_bottom",
+                                                   "roi_left", "roi_right", "stage1_imgsz",
                                                    "alarm_hold_frames")},
             )
             capture = cv2.VideoCapture(source.capture_input)

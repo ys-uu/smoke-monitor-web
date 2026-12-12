@@ -5,8 +5,7 @@
 目录约定（webapp/config.py 上两级 = Web 工程根）：
 - models/stage1/face、models/stage1/head   一阶段人脸/头部检测权重（.pt）
 - models/stage2/                          二阶段香烟检测权重（.pt），目录内新增模型后前端下拉自动同步
-- samples/                        随 Web 工程自包含的样例视频
-- data/web_events、web_uploads/   运行时违规快照与上传文件
+- data/web_events、web_uploads/   运行时违规快照与上传文件（Web 端视频源只有上传与摄像头）
 - deploy/mysql/.env               docker compose 与 run_web.py 共用的环境变量文件
 
 约定：所有“大写”类属性都会被 Flask 的 app.config.from_object 加载；
@@ -29,40 +28,26 @@ FACE_WEIGHTS = FACE_DIR / "yolov8n-face.pt"
 HEAD_WEIGHTS = HEAD_DIR / "head_crowdhuman_best.pt"   # 整个头部检测（CrowdHuman 自训，含侧脸/背面）
 CIG_WEIGHTS = STAGE2_DIR / "smoke_cig_clean_n960_e100_best.pt"
 # 前端下拉的默认选中值（相对各自目录的 value）
-DEFAULT_STAGE1_CHOICE = "face/yolov8n-face.pt"
-DEFAULT_STAGE2_CHOICE = "smoke_cig_clean_n960_e100_best.pt"
+DEFAULT_STAGE1_CHOICE = "head/head_crowdhuman_best.pt"
+DEFAULT_STAGE2_CHOICE = "smoke_cig_s640_e100_best.pt"
 
 
 def _default_ffmpeg() -> str:
-    """推断 ffmpeg 可执行路径：环境变量优先，否则按当前 Python 解释器定位同环境 conda 的 ffmpeg。"""
+    """推断 ffmpeg 可执行路径：环境变量优先，其次同环境 conda，再用 pip 自带二进制，最后 PATH。"""
     env_path = os.getenv("SMOKE_FFMPEG_PATH")
     if env_path:
         return env_path
-    # Windows conda 布局：<env>/python.exe 同级的 Library/bin/ffmpeg.exe；找不到则退回 PATH 中的 ffmpeg
+    # Windows conda 布局：<env>/python.exe 同级的 Library/bin/ffmpeg.exe
     guess = Path(sys.executable).parent / "Library" / "bin" / "ffmpeg.exe"
-    return str(guess) if guess.exists() else "ffmpeg"
+    if guess.exists():
+        return str(guess)
+    # 没装系统 ffmpeg 时，用 imageio-ffmpeg 随包携带的可执行文件，保证上传转码可用
+    try:
+        import imageio_ffmpeg
 
-
-def _parse_local_roots(raw: str, proj_root: Path):
-    """解析本机路径直读白名单。
-
-    - ``*``：允许任意本机绝对路径（默认；仅因服务只绑定 127.0.0.1，课设单机使用）；
-    - 否则按 Windows 分号 ``;`` 分隔允许根目录，相对路径相对工程根解析，并始终包含工程根。
-    """
-    text = (raw or "*").strip().strip('"')
-    if text == "*":
-        return "*"
-    roots: list[Path] = [proj_root]
-    for part in text.split(";"):
-        part = part.strip().strip('"')
-        if not part:
-            continue
-        path = Path(part).expanduser()
-        if not path.is_absolute():
-            path = (proj_root / path).resolve()
-        if path not in roots:
-            roots.append(path)
-    return roots
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # noqa: BLE001 - 缺失时退回 PATH，由调用处给出明确报错
+        return "ffmpeg"
 
 
 class Config:
@@ -85,8 +70,6 @@ class Config:
     # ----- 运行目录（均在 Web 工程根内）-----
     SNAPSHOT_DIR = PROJ_ROOT / "data" / "web_events"
     UPLOAD_DIR = PROJ_ROOT / "data" / "web_uploads"
-    # 样例视频默认读工程内 samples/（自包含）；可用 SMOKE_SAMPLE_VIDEO_DIR 指向外部目录（如训练基地）
-    SAMPLE_VIDEO_DIR = Path(os.getenv("SMOKE_SAMPLE_VIDEO_DIR", str(PROJ_ROOT / "samples")))
     BATCH_INPUT_DIR = PROJ_ROOT / "data" / "batch_input"
 
     # ----- 上传限制与扩展名白名单 -----
@@ -94,11 +77,6 @@ class Config:
     MAX_CONTENT_LENGTH = MAX_UPLOAD_MB * 1024 * 1024  # Flask 请求体上限
     ALLOWED_VIDEO_EXTS = frozenset({".mp4", ".mov", ".avi", ".mkv", ".m4v", ".webm"})
     ALLOWED_IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".webp"})
-
-    # ----- 本机绝对路径直读白名单（Q7，默认 * 允许任意本机路径）-----
-    LOCAL_PATH_ALLOWED_ROOTS = _parse_local_roots(
-        os.getenv("SMOKE_LOCAL_PATH_ROOTS", "*"), PROJ_ROOT
-    )
 
     # ----- 模型 / 推理默认（M3 会话使用；先集中声明，保证口径单一）-----
     # 模型分阶段目录（引用模块级常量），model_catalog 据此扫描；目录内新增 .pt 后前端下拉自动同步
@@ -113,7 +91,7 @@ class Config:
     FFMPEG_PATH = _default_ffmpeg()
     # 上传转码长边下拉：仅当源长边 > 所选值时才缩小，小视频原样保留；默认 1280
     TRANSCODE_CHOICES = (640, 800, 960, 1280, 1600, 1920)
-    DEFAULT_TRANSCODE_LONG_EDGE = int(os.getenv("SMOKE_TRANSCODE_LONG_EDGE", "1280"))
+    DEFAULT_TRANSCODE_LONG_EDGE = int(os.getenv("SMOKE_TRANSCODE_LONG_EDGE", "960"))
     # 一阶段推理尺寸下拉（人脸/头部），默认 640
     STAGE1_IMGSZ_CHOICES = (320, 480, 640, 960, 1280)
     DEFAULT_STAGE1_IMGSZ = int(os.getenv("SMOKE_STAGE1_IMGSZ", "640"))
@@ -126,19 +104,25 @@ class Config:
     )
     DEFAULT_FACE_WEIGHTS = os.getenv("SMOKE_FACE_WEIGHTS", str(FACE_WEIGHTS))
     DEFAULT_FACE_CONF = float(os.getenv("SMOKE_FACE_CONF", "0.35"))
-    # 第一阶段检测器：默认 face 保持兼容；切 head 可覆盖 SMOKE_DETECTOR_KIND=head
-    DEFAULT_DETECTOR_KIND = os.getenv("SMOKE_DETECTOR_KIND", "face")
+    # 第一阶段检测器：默认 head（整个头部，含侧脸/背面）；可用 SMOKE_DETECTOR_KIND=face 覆盖
+    DEFAULT_DETECTOR_KIND = os.getenv("SMOKE_DETECTOR_KIND", "head")
     DEFAULT_HEAD_WEIGHTS = os.getenv("SMOKE_HEAD_WEIGHTS", str(HEAD_WEIGHTS))
     DEFAULT_HEAD_CONF = float(os.getenv("SMOKE_HEAD_CONF", "0.35"))
-    # 第一阶段 ROI 固定像素外扩（不随框大小变化，避免近距离过大、远距离过小），前端可调
-    EXPAND_PAD_MIN = 0
-    EXPAND_PAD_MAX = 200
-    DEFAULT_EXPAND_PAD = int(os.getenv("SMOKE_EXPAND_PAD", "15"))
+    # 第一阶段 ROI 四边相对头框的比例（左右乘头宽、上下乘头高）：正值外扩、负值内收。
+    # 用比例而非像素，ROI 随人的远近自动缩放；分方向才能把焦点挪到下巴/嘴前。
+    ROI_RATIO_MIN = -1.0
+    ROI_RATIO_MAX = 2.0
+    DEFAULT_ROI_TOP = float(os.getenv("SMOKE_ROI_TOP", "-0.3"))
+    DEFAULT_ROI_BOTTOM = float(os.getenv("SMOKE_ROI_BOTTOM", "0.2"))
+    DEFAULT_ROI_LEFT = float(os.getenv("SMOKE_ROI_LEFT", "0.3"))
+    DEFAULT_ROI_RIGHT = float(os.getenv("SMOKE_ROI_RIGHT", "0.3"))
     # 报警红框保持帧数：报警后短暂漏检仍显示红框，避免逐帧闪烁；0=关闭，前端可调
     ALARM_HOLD_MIN = 0
     ALARM_HOLD_MAX = 120
     DEFAULT_ALARM_HOLD_FRAMES = int(os.getenv("SMOKE_ALARM_HOLD_FRAMES", "12"))
-    DEFAULT_IMGSZ = int(os.getenv("SMOKE_DEFAULT_IMGSZ", "960"))
+    # 二阶段推理尺寸默认 640：ROI 裁剪图只有百像素级，960 只是把 100×100 放大 9 倍；
+    # 前端下拉仍保留 960，用 n960 权重且目标很小的时候可以切回去
+    DEFAULT_IMGSZ = int(os.getenv("SMOKE_DEFAULT_IMGSZ", "640"))
     DEFAULT_CONF = float(os.getenv("SMOKE_DEFAULT_CONF", "0.35"))
     DEFAULT_IOU = float(os.getenv("SMOKE_DEFAULT_IOU", "0.70"))
     DEFAULT_USE_VOTE = False

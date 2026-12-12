@@ -1,0 +1,3 @@
+# 启动脚本跨平台换行：Linux/macOS 用 LF，Windows 批处理用 CRLF
+*.sh text eol=lf
+*.bat text eol=crlf

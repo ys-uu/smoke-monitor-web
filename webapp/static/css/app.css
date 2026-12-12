@@ -182,6 +182,9 @@ code {
 .field textarea { resize: vertical; }
 .field :disabled { background-color: #f0f2f5; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.pad-field { grid-column: 1 / -1; }
+.pad-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.pad-grid label { display: grid; gap: 3px; font-size: .78rem; font-weight: 600; }
 .parameters { border-block: 1px solid var(--line); margin: 17px 0; padding: 11px 0; }
 .parameters summary { font-weight: 700; cursor: pointer; }
 .parameters[open] summary { margin-bottom: 12px; }
