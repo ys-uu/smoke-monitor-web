@@ -14,9 +14,9 @@ services:
     container_name: smoke-mysql
     restart: unless-stopped               # 若不希望随 Docker 自启，可改为 "no"
     ports:
-      # 容器内 MySQL 固定监听 3306；宿主机端口由 .env 的 SMOKE_MYSQL_HOST_PORT 控制（默认 3307）
+      # 容器内 MySQL 固定监听 3306；宿主机端口由 .env 的 SMOKE_MYSQL_HOST_PORT 控制（默认 3308，避开 aitutor-mysql 占用的 3307）
       # 若启动报端口占用，修改 .env 的 SMOKE_MYSQL_HOST_PORT 为其他空闲端口即可。
-      - "127.0.0.1:${SMOKE_MYSQL_HOST_PORT:-3307}:3306"
+      - "127.0.0.1:${SMOKE_MYSQL_HOST_PORT:-3308}:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${SMOKE_MYSQL_ROOT_PWD}
       MYSQL_DATABASE: ${SMOKE_MYSQL_DATABASE:-smoke_detection}

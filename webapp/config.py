@@ -72,7 +72,7 @@ class Config:
     # ----- 数据库：默认本机 Docker MySQL；可用 SMOKE_DATABASE_URL 覆盖为应急 SQLite -----
     SQLALCHEMY_DATABASE_URI = os.getenv(
         "SMOKE_DATABASE_URL",
-        "mysql+pymysql://smoke:smoke123456@127.0.0.1:3307/smoke_detection?charset=utf8mb4",
+        "mysql+pymysql://smoke:smoke123456@127.0.0.1:3308/smoke_detection?charset=utf8mb4",
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # pool_pre_ping：取连接前探活，避免容器重启 / MySQL 断连后拿到失效连接

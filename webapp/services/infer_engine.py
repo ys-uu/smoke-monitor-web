@@ -102,7 +102,7 @@ class InferParams:
             "head_weights_path": self.head_weights_path,
             "head_model_name": Path(self.head_weights_path).name if self.head_weights_path else "",
             "head_conf": self.head_conf,
-            "expand_pad": self.expand_p,
+            "expand_pad": self.expand_pad,
             "stage1_imgsz": self.stage1_imgsz,
             "alarm_hold_frames": self.alarm_hold_frames,
             "device": self.device,

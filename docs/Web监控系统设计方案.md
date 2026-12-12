@@ -11,6 +11,7 @@
 > - v0.3（2026-11-23 晚，M1 落地补丁）：见下方“v0.3 实现定稿补丁”A–E 节；**端口、参数生效时机、Q7 路径策略、.env 位置以补丁为准**，下文 v0.1/v0.2 正文将在 M2–M5 逐节合并修订。
 > - v0.4（2026-11-23 深夜，M1.5 工程独立·方案 C）：Web 工程从训练基地整体迁至平级 **`smoke-monitor-web\`** 并做成自包含（3 个检测权重入 `models/`、2 个样例视频入 `samples/`）；**新启动目录、compose 管理目录、配置默认路径、M2 实现位置以下方 F 节为准**；MySQL 容器 / 命名卷 / 3307 与 Web 8010、浏览器地址均不变。
 > - v0.5（2026-11-24，M2 在线推理引擎）：新增 `webapp/services/infer_engine.py`（检测+投票+绘制+JPEG 唯一实现）、`engine_holder.py`（线程安全单例 + 自检）、`/api/engine/selftest` 接口与“关于与部署”页“模型引擎自检”按钮；`scripts/regress_engine.py` 离线回归；health 增加模型状态。详见下方 G 节。
+> - v0.6（2026-12-10，宿主端口避让）：`aitutor-mysql` 长期占用宿主 3307，本工程容器与它撞端口后出现"容器 healthy 但宿主端口未绑定"的坏状态（`HostConfig.PortBindings` 有值、`NetworkSettings.Ports` 为空），restart 无法修复，只能删容器重建。为保证两个项目可同时运行，**本工程 MySQL 宿主端口由 3307 改为 3308**（容器内仍 3306），同步改动 `deploy/mysql/.env`、`deploy/mysql/.env.example`、`deploy/mysql/docker-compose.yml` 默认值与 `webapp/config.py` 兜底连接串。**此前各版本正文中出现的 3307 端口描述，一律以 3308 为准**；仅保留本修订记录与历史事件描述中的 3307 原文。
 
 ---
 
@@ -18,7 +19,7 @@
 
 ### A. 端口与容器（实测定稿）
 
-- **MySQL**：容器 `smoke-mysql`（实测镜像 **mysql:8.0.46**）、compose 项目 `smoke-detection`、命名卷 `smoke_mysql_data`、网络 `smoke-detection_default`，端口 `127.0.0.1:3307 -> 容器 3306`。用户已确认**不会同时启动多个项目的 compose**；注意现有 `trade-mysql` 也配置了宿主 3307，二者**禁止同时运行**：若要启动 trade-mysql，先 `docker stop smoke-mysql`，或改 `deploy/mysql/.env` 的 `SMOKE_MYSQL_HOST_PORT` 后重新 `up -d`。
+- **MySQL**：容器 `smoke-mysql`（实测镜像 **mysql:8.0.46**）、compose 项目 `smoke-detection`、命名卷 `smoke_mysql_data`、网络 `smoke-detection_default`，端口 `127.0.0.1:3308 -> 容器 3306`（v0.6 起由 3307 改为 3308，见修订记录；容器内仍固定 3306）。现有 `aitutor-mysql` 长期占用宿主 3307，本项目已避让到 3308，两者可同时运行；若将来端口再次冲突，改 `deploy/mysql/.env` 的 `SMOKE_MYSQL_HOST_PORT` 后同步改 `SMOKE_DATABASE_URL` 端口并重新 `up -d`。
 - **Web**：`http://127.0.0.1:8010`。**8000 被本机 C-Lodop 云打印服务 `CLodopPrint32.exe`（PID 22852，Windows 原生常驻进程，非 Docker）占用，故避让到 8010**；若退出 C-Lodop，可在 `.env` 设 `WEB_PORT=8000` 后重启。
 - **单一环境变量文件**：`deploy/mysql/.env`（`docker compose --env-file` 与 `run_web.py` 的 `load_dotenv` 共用同一份）；`deploy/mysql/.env.example` 为可提交模板；真实 `.env` 已加入 `.gitignore`。
 
